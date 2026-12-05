@@ -26,7 +26,7 @@
     "lighthouse": "node scripts/lighthouse.ts"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "0.5.17",
+    "@electric-sql/pglite": "0.6.1",
     "@eslint/js": "^10.0.1",
     "@shopify/theme-check-node": "4.0.2",
     "@types/luxon": "^3.7.6",
