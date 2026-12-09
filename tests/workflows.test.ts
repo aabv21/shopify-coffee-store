@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { expect, it, test } from 'vitest';
 import { STORE_TIMEZONE } from '../src/lib/locale.ts';
-import { CANCEL_TRIGGER_WEBHOOK_ID, CREDENTIALS } from '../scripts/lib/manifest.ts';
-import { CANCELLATION_SQL, ORDER_STATUS_SQL } from './lib/pglite.ts';
+import { CANCEL_TRIGGER_WEBHOOK_ID, CREDENTIALS, REFUND_TRIGGER_WEBHOOK_ID } from '../scripts/lib/manifest.ts';
+import { CANCELLATION_SQL, ORDER_STATUS_SQL, REFUND_SQL, REFUND_TOTALS_SQL } from './lib/pglite.ts';
 import { listJsonFiles } from '../scripts/lib/list-json-files.ts';
 import type { WorkflowJson, WorkflowNode } from '../scripts/lib/workflow-types.ts';
 
@@ -63,10 +63,10 @@ it('the entry hands every order to intake-order, waiting, with no mapping and no
 
 it('the idempotency gate inserts on the primary key and tests the returned id', () => {
   const recordOrder = params('intake-order.json', 'Record order');
-  expect(recordOrder).toContain("VALUES ($1, $2, NULLIF($3, ''))");
+  expect(recordOrder).toContain("VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, '')::numeric)");
   expect(recordOrder).toContain('ON CONFLICT (order_id) DO NOTHING RETURNING order_id');
   expect(node('intake-order.json', 'Record order').parameters.options).toMatchObject({
-    queryReplacement: "={{ $json.order_id }},{{ $json.order_number }},{{ $json.customer_id ?? '' }}",
+    queryReplacement: "={{ $json.order_id }},{{ $json.order_number }},{{ $json.customer_id ?? '' }},{{ $json.total ?? '' }}",
   });
   const gate = node('intake-order.json', 'Is new order?').parameters;
   const conditions = gate.conditions as { conditions: { leftValue: string; operator: { operation: string } }[] };
@@ -332,6 +332,62 @@ it('the order row gains a status column, and the dev harness reaches cancel-orde
   expect(targets('dev-harness.json', 'Shape cancellation item')).toEqual(['Call cancel-order']);
   expect(targets('dev-harness.json', 'Call cancel-order')).toEqual(['Respond with result']);
   expect(JSON.stringify(node('dev-harness.json', 'Call cancel-order').parameters)).toContain('nbcCancelOrder01');
+});
+
+it('the refund entry is the HMAC-checking Shopify Trigger on refunds/create with its own webhook id', () => {
+  const t = node('shopify-refunds.json', 'Receive refund');
+  expect([t.type, t.webhookId, t.parameters.topic, t.parameters.authentication, t.credentials?.shopifyAccessTokenApi?.id])
+    .toEqual(['n8n-nodes-base.shopifyTrigger', REFUND_TRIGGER_WEBHOOK_ID, 'refunds/create', 'accessToken', 'nbcCredShopify01']);
+  expect(new Set([REFUND_TRIGGER_WEBHOOK_ID, CANCEL_TRIGGER_WEBHOOK_ID, node('shopify-orders.json', 'Receive order').webhookId]).size).toBe(3);
+});
+it('the refund entry hands every payload to refund-order, waiting, with no mapping and no retry', () => {
+  const n = node('shopify-refunds.json', 'Hand to refund-order');
+  expect(JSON.stringify(n.parameters)).toContain('nbcRefundOrder01');
+  expect(n.parameters.options).toMatchObject({ waitForSubWorkflow: true });
+  expect(n.parameters.workflowInputs).toBeUndefined();
+  expect(n.retryOnFail).not.toBe(true);
+  expect(targets('shopify-refunds.json', 'Receive refund')).toEqual(['Hand to refund-order']);
+});
+it('refund-order records the refund behind a gate on the refund id, and a repeat, unknown order or zero refund reaches nothing else', () => {
+  expect(targets('refund-order.json', 'Normalize refund')).toEqual(['Record refund']);
+  expect(targets('refund-order.json', 'Record refund')).toEqual(['Is first refund?']);
+  const gate = node('refund-order.json', 'Is first refund?').parameters.conditions as { conditions: { leftValue: string; operator: { operation: string } }[] };
+  expect(gate.conditions).toMatchObject([{ leftValue: '={{ $json.refund_id }}', operator: { operation: 'notEmpty' } }]);
+  expect(targets('refund-order.json', 'Is first refund?', 0)).toEqual(['Read refund totals']);
+  expect(targets('refund-order.json', 'Is first refund?', 1)).toEqual([]);
+});
+it('refund-order marks the Orders row by order_number with status and refunded_amount, then emails the owner in plain text', () => {
+  const mark = node('refund-order.json', 'Mark order refunded').parameters;
+  expect(mark.operation).toBe('update');
+  const columns = mark.columns as { matchingColumns: string[]; schema: { id: string }[] };
+  expect(columns.matchingColumns).toEqual(['order_number']);
+  expect(columns.schema.map((c) => c.id)).toEqual(['order_number', 'status', 'refunded_amount']);
+  expect(mark.options).toMatchObject({ cellFormat: 'RAW' });
+  expect(JSON.stringify(mark)).toContain('config.google.orders_sheet_id');
+  const row = params('refund-order.json', 'Collect refunded row');
+  expect(row).toContain('$json.status');
+  expect(row).toContain('$json.refunded_amount');
+  const mail = node('refund-order.json', 'Email owner').parameters;
+  expect(mail).toMatchObject({ emailType: 'text' });
+  expect(mail.options).toMatchObject({ appendAttribution: false });
+  expect(JSON.stringify(mail)).toContain('config.owner_email');
+  expect(targets('refund-order.json', 'Build refund notice')).toEqual(['Collect refunded row']);
+  expect(targets('refund-order.json', 'Mark order refunded')).toEqual(['Email owner']);
+});
+it("Record refund and Read refund totals run exactly REFUND_SQL and REFUND_TOTALS_SQL, and both status checks run ORDER_STATUS_SQL", () => {
+  expect(node('refund-order.json', 'Record refund').parameters.query).toBe(REFUND_SQL);
+  expect(node('refund-order.json', 'Read refund totals').parameters.query).toBe(REFUND_TOTALS_SQL);
+  expect(node('reorder-reminder.json', 'Check order status').parameters.query).toBe(ORDER_STATUS_SQL);
+});
+it('intake-order stores the order total, and the dev harness reaches refund-order', () => {
+  expect(node('intake-order.json', 'Record order').parameters.options).toMatchObject({ queryReplacement: expect.stringContaining('$json.total') as string });
+  const rules = (node('dev-harness.json', 'Route by target').parameters.rules as { values: { outputKey: string }[] }).values;
+  const index = rules.findIndex((r) => r.outputKey === 'refund-order');
+  expect(index).toBeGreaterThanOrEqual(0);
+  expect(targets('dev-harness.json', 'Route by target', index)).toEqual(['Shape refund item']);
+  expect(targets('dev-harness.json', 'Shape refund item')).toEqual(['Call refund-order']);
+  expect(targets('dev-harness.json', 'Call refund-order')).toEqual(['Respond with result']);
+  expect(JSON.stringify(node('dev-harness.json', 'Call refund-order').parameters)).toContain('nbcRefundOrder01');
 });
 
 test.each(workflowFiles)('%s gives every node its own id, which n8n requires on import', (file) => {

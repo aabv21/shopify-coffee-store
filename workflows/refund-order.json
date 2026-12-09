@@ -1,0 +1,549 @@
+{
+  "id": "nbcRefundOrder01",
+  "name": "Refund order",
+  "description": null,
+  "nodes": [
+    {
+      "id": "a0000000-0000-4000-8000-000000000001",
+      "name": "When called",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -700,
+        260
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000002",
+      "name": "Normalize refund",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -420,
+        260
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Why Code: validates the refund payload and sums the money that moved back from its transactions. Generated from src/nodes/normalize-refund.ts by pnpm run build:workflows; edit the source.\n\"use strict\";\nvar __node = (() => {\n  var __defProp = (obj, key, desc) => { obj[key] = desc && \"get\" in desc ? desc.get() : desc.value; return obj; };\n  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;\n  var __getOwnPropNames = Object.getOwnPropertyNames;\n  var __hasOwnProp = Object.prototype.hasOwnProperty;\n  var __export = (target, all) => {\n    for (var name in all)\n      __defProp(target, name, { get: all[name], enumerable: true });\n  };\n  var __copyProps = (to, from, except, desc) => {\n    if (from && typeof from === \"object\" || typeof from === \"function\") {\n      for (let key of __getOwnPropNames(from))\n        if (!__hasOwnProp.call(to, key) && key !== except)\n          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });\n    }\n    return to;\n  };\n  var __toCommonJS = (mod) => __copyProps(__defProp({}, \"__esModule\", { value: true }), mod);\n\n  // src/nodes/normalize-refund.ts\n  var normalize_refund_exports = {};\n  __export(normalize_refund_exports, {\n    run: () => run\n  });\n  function toNumber(value) {\n    if (value === null || value === void 0 || value === \"\") throw new Error(\"Refund payload has an invalid amount\");\n    const n = Number(value);\n    if (!Number.isFinite(n)) throw new Error(\"Refund payload has an invalid amount\");\n    return n;\n  }\n  function run(refund) {\n    const refundId = refund.admin_graphql_api_id ? refund.admin_graphql_api_id.replace(\"gid://shopify/Refund/\", \"\") : refund.id == null ? \"\" : String(refund.id);\n    if (refundId === \"\") throw new Error(\"Refund payload has no refund id\");\n    const orderId = refund.order_id == null ? \"\" : String(refund.order_id);\n    if (orderId === \"\") throw new Error(\"Refund payload has no order id\");\n    const moved = (refund.transactions ?? []).filter((t) => t.kind === \"refund\" && t.status !== \"failure\" && t.status !== \"error\");\n    const cents = moved.reduce((sum, t) => sum + Math.round(toNumber(t.amount) * 100), 0);\n    return {\n      refund_id: refundId,\n      order_id: orderId,\n      amount: cents / 100,\n      currency: moved[0]?.currency ?? \"\",\n      created_at: refund.created_at ?? \"\",\n      note: (refund.note ?? \"\").trim()\n    };\n  }\n  return __toCommonJS(normalize_refund_exports);\n})();\nreturn [{ json: __node.run($input.first().json) }];\n"
+      },
+      "notes": "Why Code: validates the refund payload and sums the money that moved back from its transactions"
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000003",
+      "name": "Record refund",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        -140,
+        260
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "nbcCredAppDb0001",
+          "name": "App DB"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "INSERT INTO order_refunds (refund_id, order_id, amount)\nSELECT $1::text, $2::text, $3::numeric\nWHERE EXISTS (SELECT 1 FROM orders WHERE order_id = $2::text) AND $3::numeric > 0\nON CONFLICT (refund_id) DO NOTHING RETURNING refund_id;\n",
+        "options": {
+          "queryReplacement": "={{ $json.refund_id }},{{ $json.order_id }},{{ $json.amount }}",
+          "queryBatching": "independently"
+        }
+      }
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000004",
+      "name": "Is first refund?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        140,
+        260
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "version": 2,
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "a0000000-0004-4000-8000-0000000a0001",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              },
+              "leftValue": "={{ $json.refund_id }}",
+              "rightValue": ""
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000005",
+      "name": "Read refund totals",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        420,
+        180
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "nbcCredAppDb0001",
+          "name": "App DB"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "SELECT\n  o.order_number,\n  COALESCE(sum(r.amount), 0)::float8 AS refunded_total,\n  (o.total_amount > 0 AND COALESCE(sum(r.amount), 0) >= o.total_amount) AS fully_refunded,\n  EXISTS (SELECT 1 FROM order_cancellations c WHERE c.order_id = o.order_id) AS cancelled\nFROM orders o\nLEFT JOIN order_refunds r ON r.order_id = o.order_id\nWHERE o.order_id = $1\nGROUP BY o.order_id;\n",
+        "options": {
+          "queryReplacement": "={{ $('Normalize refund').first().json.order_id }}",
+          "queryBatching": "independently"
+        }
+      }
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000006",
+      "name": "Load config",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        680,
+        180
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "nbcLoadConfig001"
+        },
+        "mode": "once",
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "schema": [],
+          "matchingColumns": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        }
+      }
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000007",
+      "name": "Check config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        180
+      ],
+      "notes": "Why Code: validates the hand-edited config before a refund touches the sheet",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Why Code: validates the hand-edited config before a refund touches the sheet. Generated from src/nodes/check-config.ts by pnpm run build:workflows; edit the source.\n\"use strict\";\nvar __node = (() => {\n  var __defProp = (obj, key, desc) => { obj[key] = desc && \"get\" in desc ? desc.get() : desc.value; return obj; };\n  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;\n  var __getOwnPropNames = Object.getOwnPropertyNames;\n  var __hasOwnProp = Object.prototype.hasOwnProperty;\n  var __export = (target, all) => {\n    for (var name in all)\n      __defProp(target, name, { get: all[name], enumerable: true });\n  };\n  var __copyProps = (to, from, except, desc) => {\n    if (from && typeof from === \"object\" || typeof from === \"function\") {\n      for (let key of __getOwnPropNames(from))\n        if (!__hasOwnProp.call(to, key) && key !== except)\n          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });\n    }\n    return to;\n  };\n  var __toCommonJS = (mod) => __copyProps(__defProp({}, \"__esModule\", { value: true }), mod);\n\n  // src/nodes/check-config.ts\n  var check_config_exports = {};\n  __export(check_config_exports, {\n    run: () => run\n  });\n\n  // src/lib/locale.ts\n  var LOCALES = [\"en\", \"es\"];\n  function isLocale(value) {\n    return typeof value === \"string\" && LOCALES.includes(value);\n  }\n\n  // src/lib/config.ts\n  var LOCALE_DEFAULT = \"en\";\n  var REORDER_REMINDER_DAYS_DEFAULT = 21;\n  var EMAIL_RE = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\n  var SHOPIFY_STORE_RE = /^[a-z0-9][a-z0-9-]*$/;\n  var SHOPIFY_API_VERSION_RE = /^\\d{4}-(01|04|07|10)$/;\n  function isPlainObject(value) {\n    return typeof value === \"object\" && value !== null && !Array.isArray(value);\n  }\n  function asObject(value, path) {\n    if (!isPlainObject(value)) throw new Error(`${path} must be an object`);\n    return value;\n  }\n  function requireNonEmptyString(path, value) {\n    if (typeof value !== \"string\" || value === \"\") throw new Error(`${path} must be a non-empty string`);\n  }\n  function requireIntegerAtLeast(path, value, min) {\n    if (typeof value !== \"number\" || !Number.isInteger(value) || value < min) {\n      throw new Error(`${path} must be an integer >= ${String(min)}`);\n    }\n  }\n  function readLocale(path, value) {\n    if (value === void 0) return LOCALE_DEFAULT;\n    if (!isLocale(value)) throw new Error(`${path} must be \"en\" or \"es\"`);\n    return value;\n  }\n  function validateConfig(value) {\n    const root = asObject(value, \"config\");\n    if (typeof root.owner_email !== \"string\" || !EMAIL_RE.test(root.owner_email)) {\n      throw new Error(\"owner_email must be an email address\");\n    }\n    const google = asObject(root.google, \"config.google\");\n    requireNonEmptyString(\"google.orders_sheet_id\", google.orders_sheet_id);\n    requireNonEmptyString(\"google.orders_tab\", google.orders_tab);\n    const shopify = asObject(root.shopify, \"config.shopify\");\n    if (typeof shopify.store !== \"string\" || !SHOPIFY_STORE_RE.test(shopify.store)) {\n      throw new Error(\"shopify.store must be the store subdomain\");\n    }\n    if (typeof shopify.api_version !== \"string\" || !SHOPIFY_API_VERSION_RE.test(shopify.api_version)) {\n      throw new Error(\"shopify.api_version must look like 2026-10\");\n    }\n    requireIntegerAtLeast(\"low_stock_threshold\", root.low_stock_threshold, 1);\n    requireIntegerAtLeast(\"guide_delay_minutes\", root.guide_delay_minutes, 2);\n    const defaultLocale = readLocale(\"default_locale\", root.default_locale);\n    const teamLocale = readLocale(\"team_locale\", root.team_locale);\n    if (root.reorder_reminder_days !== void 0) requireIntegerAtLeast(\"reorder_reminder_days\", root.reorder_reminder_days, 1);\n    const reminderDays = root.reorder_reminder_days === void 0 ? REORDER_REMINDER_DAYS_DEFAULT : root.reorder_reminder_days;\n    return { ...root, default_locale: defaultLocale, team_locale: teamLocale, reorder_reminder_days: reminderDays };\n  }\n\n  // src/nodes/check-config.ts\n  function run(input) {\n    return { config: validateConfig(input.config) };\n  }\n  return __toCommonJS(check_config_exports);\n})();\nreturn [{ json: __node.run($input.first().json) }];\n"
+      }
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000008",
+      "name": "Collect notice input",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1220,
+        180
+      ],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a0000000-0008-4000-8000-0000000a0001",
+              "name": "order_number",
+              "type": "string",
+              "value": "={{ $('Read refund totals').first().json.order_number }}"
+            },
+            {
+              "id": "a0000000-0008-4000-8000-0000000a0002",
+              "name": "refund",
+              "type": "object",
+              "value": "={{ $('Normalize refund').first().json }}"
+            },
+            {
+              "id": "a0000000-0008-4000-8000-0000000a0003",
+              "name": "totals",
+              "type": "object",
+              "value": "={{ $('Read refund totals').first().json }}"
+            },
+            {
+              "id": "a0000000-0008-4000-8000-0000000a0004",
+              "name": "team_locale",
+              "type": "string",
+              "value": "={{ $('Check config').first().json.config.team_locale ?? '' }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000009",
+      "name": "Build refund notice",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1500,
+        180
+      ],
+      "notes": "Why Code: decides the row's status and writes the owner's refund notice from an en/es message table with the Bogota time",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Why Code: decides the row's status and writes the owner's refund notice from an en/es message table with the Bogota time. Generated from src/nodes/refund-notice.ts by pnpm run build:workflows; edit the source.\n\"use strict\";\nvar __node = (() => {\n  var __defProp = (obj, key, desc) => { obj[key] = desc && \"get\" in desc ? desc.get() : desc.value; return obj; };\n  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;\n  var __getOwnPropNames = Object.getOwnPropertyNames;\n  var __hasOwnProp = Object.prototype.hasOwnProperty;\n  var __export = (target, all) => {\n    for (var name in all)\n      __defProp(target, name, { get: all[name], enumerable: true });\n  };\n  var __copyProps = (to, from, except, desc) => {\n    if (from && typeof from === \"object\" || typeof from === \"function\") {\n      for (let key of __getOwnPropNames(from))\n        if (!__hasOwnProp.call(to, key) && key !== except)\n          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });\n    }\n    return to;\n  };\n  var __toCommonJS = (mod) => __copyProps(__defProp({}, \"__esModule\", { value: true }), mod);\n\n  // src/nodes/refund-notice.ts\n  var refund_notice_exports = {};\n  __export(refund_notice_exports, {\n    run: () => run\n  });\n\n  // src/lib/locale.ts\n  var STORE_TIMEZONE = \"America/Bogota\";\n  var LOCALES = [\"en\", \"es\"];\n  function isLocale(value) {\n    return typeof value === \"string\" && LOCALES.includes(value);\n  }\n  function normalizeLocale(value, fallback) {\n    if (typeof value !== \"string\") return fallback;\n    const language = value.trim().toLowerCase().split(/[-_]/)[0];\n    return isLocale(language) ? language : fallback;\n  }\n  function messagesFor(table, raw, fallback = \"en\") {\n    return table[normalizeLocale(raw, fallback)];\n  }\n\n  // src/nodes/refund-notice.ts\n  var MESSAGES = {\n    en: {\n      numberLocale: \"en-US\",\n      subject: (n, full) => `Order ${n} ${full ? \"refunded\" : \"partially refunded\"}`,\n      line1: (n, full) => `Order ${n} was ${full ? \"refunded\" : \"partially refunded\"} in Shopify.`,\n      thisRefund: \"This refund\",\n      total: \"Refunded so far\",\n      at: \"Refunded at\",\n      note: \"Note\",\n      unknown: \"unknown\",\n      rowLine: (status) => status === \"cancelled\" ? 'Its Orders row keeps \"cancelled\"; the refunded amount is filled in.' : status === \"refunded\" ? 'Its Orders row now reads \"refunded\". No reorder reminder goes out for it.' : 'Its Orders row now reads \"partially refunded\". The reorder reminder still goes out.'\n    },\n    es: {\n      numberLocale: \"es-CO\",\n      subject: (n, full) => `Pedido ${n} ${full ? \"reembolsado\" : \"reembolsado parcialmente\"}`,\n      line1: (n, full) => `El pedido ${n} se reembolsó ${full ? \"por completo\" : \"parcialmente\"} en Shopify.`,\n      thisRefund: \"Este reembolso\",\n      total: \"Reembolsado hasta ahora\",\n      at: \"Reembolsado el\",\n      note: \"Nota\",\n      unknown: \"desconocida\",\n      rowLine: (status) => status === \"cancelled\" ? 'Su fila en Orders conserva \"cancelled\"; se completó el monto reembolsado.' : status === \"refunded\" ? 'Su fila en Orders ahora dice \"refunded\". No se enviará el recordatorio de recompra.' : 'Su fila en Orders ahora dice \"partially refunded\". El recordatorio de recompra se envía igual.'\n    }\n  };\n  var oneLine = (value) => value.replace(/\\s*[\\r\\n]+\\s*/g, \" \").trim();\n  function run(input) {\n    const m = messagesFor(MESSAGES, input.team_locale);\n    const { refund, totals } = input;\n    const number = oneLine(input.order_number);\n    const full = totals.fully_refunded === true;\n    const status = totals.cancelled ? \"cancelled\" : full ? \"refunded\" : \"partially refunded\";\n    const currency = refund.currency === \"\" ? \"COP\" : refund.currency;\n    const amount = (value) => `${value.toLocaleString(m.numberLocale)} ${currency}`;\n    const parsed = DateTime.fromISO(refund.created_at);\n    const time = parsed.isValid ? parsed.setZone(STORE_TIMEZONE).toFormat(\"yyyy-LL-dd HH:mm\") : m.unknown;\n    const note = oneLine(refund.note);\n    const lines = [\n      m.line1(number, full),\n      `${m.thisRefund}: ${amount(refund.amount)}`,\n      `${m.total}: ${amount(totals.refunded_total)}`,\n      `${m.at}: ${time} ${STORE_TIMEZONE}`,\n      ...note === \"\" ? [] : [`${m.note}: ${note}`],\n      m.rowLine(status)\n    ];\n    return { status, refunded_amount: totals.refunded_total, subject: m.subject(number, full), text: lines.join(\"\\n\") };\n  }\n  return __toCommonJS(refund_notice_exports);\n})();\nreturn [{ json: __node.run($input.first().json) }];\n"
+      }
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000010",
+      "name": "Collect refunded row",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1780,
+        180
+      ],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a0000000-0010-4000-8000-0000000a0001",
+              "name": "order_number",
+              "type": "string",
+              "value": "={{ $('Collect notice input').first().json.order_number }}"
+            },
+            {
+              "id": "a0000000-0010-4000-8000-0000000a0002",
+              "name": "status",
+              "type": "string",
+              "value": "={{ $json.status }}"
+            },
+            {
+              "id": "a0000000-0010-4000-8000-0000000a0003",
+              "name": "refunded_amount",
+              "type": "number",
+              "value": "={{ $json.refunded_amount }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000011",
+      "name": "Mark order refunded",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2060,
+        180
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "nbcCredGSheets01",
+          "name": "Google Sheets"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "parameters": {
+        "resource": "sheet",
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Check config').first().json.config.google.orders_sheet_id }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $('Check config').first().json.config.google.orders_tab }}"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": null,
+          "matchingColumns": [
+            "order_number"
+          ],
+          "schema": [
+            {
+              "id": "order_number",
+              "displayName": "order_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "refunded_amount",
+              "displayName": "refunded_amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      }
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000012",
+      "name": "Email owner",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        2340,
+        180
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "nbcCredGmail0001",
+          "name": "Gmail"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000,
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $('Check config').first().json.config.owner_email }}",
+        "subject": "={{ $('Build refund notice').first().json.subject }}",
+        "emailType": "text",
+        "message": "={{ $('Build refund notice').first().json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      }
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000013",
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -740,
+        20
+      ],
+      "parameters": {
+        "width": 900,
+        "height": 160,
+        "content": "## Record the refund\nNormalizes the refund (money that moved back, summed from its refund transactions) and records it once, only for an order this store recorded and only when money moved. A repeated delivery, a refund for an unknown order, or a refund that moved no money stops here: no row change, no email."
+      }
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000014",
+      "name": "Sticky Note1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        380,
+        -40
+      ],
+      "parameters": {
+        "width": 2200,
+        "height": 160,
+        "content": "## Mark the order and tell the owner\nReads the order's refund totals from Postgres, then sets the Orders row to \"refunded\" (the refunds add up to the order total) or \"partially refunded\", with the refunded amount, matched by order_number. A cancelled order keeps \"cancelled\" and only gets the amount. Then emails the owner a plain-text notice in the team language. Process order and Reorder reminder read the same refund records, so a fully refunded order gets no reorder reminder."
+      }
+    },
+    {
+      "id": "a0000000-0000-4000-8000-000000000015",
+      "name": "Sticky Note2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        140,
+        460
+      ],
+      "parameters": {
+        "width": 620,
+        "height": 220,
+        "content": "NOTE: an order recorded before totals were kept has no total, so its refunds read \"partially refunded\" and its reminder still goes out. Refund and order amounts are compared as numbers in one currency (the shop's). Ceiling: a store selling in several presentment currencies would compare unlike amounts. Upgrade path: store the shop-money total and the refund's shop-money amount."
+      }
+    }
+  ],
+  "connections": {
+    "When called": {
+      "main": [
+        [
+          {
+            "node": "Normalize refund",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize refund": {
+      "main": [
+        [
+          {
+            "node": "Record refund",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record refund": {
+      "main": [
+        [
+          {
+            "node": "Is first refund?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is first refund?": {
+      "main": [
+        [
+          {
+            "node": "Read refund totals",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Read refund totals": {
+      "main": [
+        [
+          {
+            "node": "Load config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load config": {
+      "main": [
+        [
+          {
+            "node": "Check config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check config": {
+      "main": [
+        [
+          {
+            "node": "Collect notice input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect notice input": {
+      "main": [
+        [
+          {
+            "node": "Build refund notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build refund notice": {
+      "main": [
+        [
+          {
+            "node": "Collect refunded row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect refunded row": {
+      "main": [
+        [
+          {
+            "node": "Mark order refunded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark order refunded": {
+      "main": [
+        [
+          {
+            "node": "Email owner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Bogota",
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "nbcErrorHandler1",
+    "saveManualExecutions": false
+  },
+  "meta": null,
+  "nodeGroups": [],
+  "sourceWorkflowId": null,
+  "tags": [],
+  "versionMetadata": {
+    "name": null,
+    "description": null
+  }
+}

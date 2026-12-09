@@ -47,9 +47,9 @@
       "parameters": {
         "resource": "database",
         "operation": "executeQuery",
-        "query": "-- Records a newly seen order once. A replayed delivery (Shopify's own retry, or an owner\n-- retry from the n8n UI) is suppressed by ON CONFLICT DO NOTHING instead of raising a\n-- duplicate-key error. On the SQL side that's zero rows, but this is an INSERT, not a SELECT, so\n-- n8n's Postgres node reports it as one {success: true} item with no order_id, not as zero items.\nINSERT INTO orders (order_id, order_number, customer_id)\nVALUES ($1, $2, NULLIF($3, ''))\nON CONFLICT (order_id) DO NOTHING RETURNING order_id;\n",
+        "query": "-- Records a newly seen order once. A replayed delivery (Shopify's own retry, or an owner\n-- retry from the n8n UI) is suppressed by ON CONFLICT DO NOTHING instead of raising a\n-- duplicate-key error. On the SQL side that's zero rows, but this is an INSERT, not a SELECT, so\n-- n8n's Postgres node reports it as one {success: true} item with no order_id, not as zero items.\nINSERT INTO orders (order_id, order_number, customer_id, total_amount)\nVALUES ($1, $2, NULLIF($3, ''), NULLIF($4, '')::numeric)\nON CONFLICT (order_id) DO NOTHING RETURNING order_id;\n",
         "options": {
-          "queryReplacement": "={{ $json.order_id }},{{ $json.order_number }},{{ $json.customer_id ?? '' }}",
+          "queryReplacement": "={{ $json.order_id }},{{ $json.order_number }},{{ $json.customer_id ?? '' }},{{ $json.total ?? '' }}",
           "queryBatching": "independently"
         }
       },

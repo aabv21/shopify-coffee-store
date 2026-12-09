@@ -33,6 +33,26 @@ export interface ShopifyOrderPayload {
   }[];
 }
 
+/** The subset of Shopify's `refunds/create` webhook payload normalize-refund.ts reads. */
+export interface ShopifyRefundPayload {
+  id?: number | string | null | undefined;
+  admin_graphql_api_id?: string | undefined;
+  order_id?: number | string | null | undefined;
+  created_at?: string | undefined;
+  note?: string | null | undefined;
+  transactions?: { kind?: string | undefined; status?: string | undefined; amount?: string | number | null | undefined; currency?: string }[] | undefined;
+}
+
+export interface NormalizedRefund {
+  refund_id: string;
+  order_id: string;
+  /** Money that moved back to the customer: refund transactions that did not fail. 0 when none did. */
+  amount: number;
+  currency: string;
+  created_at: string;
+  note: string;
+}
+
 export interface OrderLine {
   variant_id: string | null;
   variant_gid: string | null;

@@ -35,11 +35,11 @@ describe('isDenied', () => {
   });
 });
 
-const GRANTED = ['order_cancellations:INSERT', 'order_cancellations:SELECT', 'orders:INSERT', 'orders:SELECT'];
+const GRANTED = ['order_cancellations:INSERT', 'order_cancellations:SELECT', 'order_refunds:INSERT', 'order_refunds:SELECT', 'orders:INSERT', 'orders:SELECT'];
 
 describe('diffGrants', () => {
-  it('passes the two-table grant list', () => {
-    expect(Object.keys(RUNTIME_GRANTS)).toEqual(['orders', 'order_cancellations']);
+  it('passes the three-table grant list', () => {
+    expect(Object.keys(RUNTIME_GRANTS)).toEqual(['orders', 'order_cancellations', 'order_refunds']);
     expect(diffGrants(RUNTIME_GRANTS, GRANTED)).toEqual({ missing: [], extra: [] });
   });
 
@@ -109,12 +109,14 @@ describe('workflow statements', () => {
       'cancel-order.json › Record cancellation',
       'intake-order.json › Record order',
       'process-order.json › Check order status',
+      'refund-order.json › Read refund totals',
+      'refund-order.json › Record refund',
       'reorder-reminder.json › Check order status',
     ]);
   });
 
   it('confirms no other workflow issues Postgres SQL of its own', () => {
-    const own = new Set(['intake-order.json', 'cancel-order.json', 'process-order.json', 'reorder-reminder.json']);
+    const own = new Set(['intake-order.json', 'cancel-order.json', 'refund-order.json', 'process-order.json', 'reorder-reminder.json']);
     for (const path of listJsonFiles('workflows')) {
       const file = basename(path);
       if (own.has(file)) continue;
@@ -154,6 +156,6 @@ describe('workflow statements', () => {
 
 describe('RUNTIME_GRANTS', () => {
   it('covers only the two insert-only tables, with exactly what ON CONFLICT DO NOTHING RETURNING needs', () => {
-    expect(RUNTIME_GRANTS).toEqual({ orders: ['SELECT', 'INSERT'], order_cancellations: ['SELECT', 'INSERT'] });
+    expect(RUNTIME_GRANTS).toEqual({ orders: ['SELECT', 'INSERT'], order_cancellations: ['SELECT', 'INSERT'], order_refunds: ['SELECT', 'INSERT'] });
   });
 });

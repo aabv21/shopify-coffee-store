@@ -15,6 +15,7 @@ function readWorkflow(path: string): WorkflowJson {
 export const RUNTIME_GRANTS: Readonly<Record<string, readonly string[]>> = {
   orders: ['SELECT', 'INSERT'],
   order_cancellations: ['SELECT', 'INSERT'],
+  order_refunds: ['SELECT', 'INSERT'],
 };
 
 /** Only the expected denial passes: a success, or psql failing for another reason, does not. */
@@ -88,8 +89,10 @@ const PROBE_ORDER_ID = 'check-db-probe';
 
 /** One set of values per workflow statement. The whole run is rolled back, so the values never persist. */
 export const PROBES: readonly Probe[] = [
-  { file: 'intake-order.json', node: 'Record order', params: [PROBE_ORDER_ID, '#check-db-probe', '8000000001'] },
+  { file: 'intake-order.json', node: 'Record order', params: [PROBE_ORDER_ID, '#check-db-probe', '8000000001', '84000'] },
   { file: 'cancel-order.json', node: 'Record cancellation', params: [PROBE_ORDER_ID] },
+  { file: 'refund-order.json', node: 'Record refund', params: [PROBE_ORDER_ID, PROBE_ORDER_ID, '24000'] },
+  { file: 'refund-order.json', node: 'Read refund totals', params: [PROBE_ORDER_ID] },
   { file: 'process-order.json', node: 'Check order status', params: [PROBE_ORDER_ID] },
   { file: 'reorder-reminder.json', node: 'Check order status', params: [PROBE_ORDER_ID] },
 ];

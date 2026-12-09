@@ -1,0 +1,93 @@
+{
+  "id": "nbcShopifyRefund",
+  "name": "Shopify refunds",
+  "description": null,
+  "nodes": [
+    {
+      "id": "b0000000-0000-4000-8000-000000000001",
+      "name": "Receive refund",
+      "type": "n8n-nodes-base.shopifyTrigger",
+      "typeVersion": 1,
+      "position": [
+        -120,
+        200
+      ],
+      "webhookId": "d4a8f1c2-6e3b-4b7a-9c5d-1e2f3a4b5c6d",
+      "credentials": {
+        "shopifyAccessTokenApi": {
+          "id": "nbcCredShopify01",
+          "name": "Shopify Admin"
+        }
+      },
+      "parameters": {
+        "topic": "refunds/create",
+        "authentication": "accessToken"
+      }
+    },
+    {
+      "id": "b0000000-0000-4000-8000-000000000002",
+      "name": "Hand to refund-order",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        160,
+        200
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "nbcRefundOrder01"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "b0000000-0000-4000-8000-000000000003",
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -160,
+        -60
+      ],
+      "parameters": {
+        "width": 760,
+        "height": 160,
+        "content": "## Receive and verify\nVerifies X-Shopify-Hmac-Sha256 against the app secret before anything else runs. A request that fails the check starts no execution at all — n8n still answers it with HTTP 200. Every verified refund is handed whole to Refund order."
+      }
+    }
+  ],
+  "connections": {
+    "Receive refund": {
+      "main": [
+        [
+          {
+            "node": "Hand to refund-order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Bogota",
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "nbcErrorHandler1",
+    "saveManualExecutions": false
+  },
+  "meta": null,
+  "nodeGroups": [],
+  "sourceWorkflowId": null,
+  "tags": [],
+  "versionMetadata": {
+    "name": null,
+    "description": null
+  }
+}

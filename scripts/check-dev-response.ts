@@ -16,6 +16,16 @@ export const UNKNOWN_CANCELLATION = {
   cancel_reason: 'other',
 };
 
+/** A `refunds/create` payload for an order this store never recorded; `refund-order` stops it at the gate. */
+export const UNKNOWN_REFUND = {
+  id: 9999999999998,
+  admin_graphql_api_id: 'gid://shopify/Refund/9999999999998',
+  order_id: 9999999999999,
+  created_at: '2026-11-05T10:30:00-05:00',
+  note: '',
+  transactions: [{ kind: 'refund', status: 'success', amount: '1000.00', currency: 'COP' }],
+};
+
 const EXPECTED_CONFIG = {
   owner_email: 'owner@example.com',
   google: { orders_sheet_id: 'REPLACE_ME', orders_tab: 'Orders' },
@@ -99,6 +109,7 @@ export function checksFor({ fresh }: { fresh: boolean }): readonly { target: str
       isExpected: fresh ? isFreshIntakeResponse : (r: unknown) => isFreshIntakeResponse(r) || isDuplicateIntakeResponse(r),
     },
     { target: 'cancel-order', input: UNKNOWN_CANCELLATION, isExpected: isDuplicateIntakeResponse },
+    { target: 'refund-order', input: UNKNOWN_REFUND, isExpected: isDuplicateIntakeResponse },
   ];
 }
 

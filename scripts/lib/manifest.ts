@@ -36,6 +36,9 @@ export const CANCEL_TRIGGER_WEBHOOK_ID = '7c2e9a14-3b5d-4f6e-8a1b-2c3d4e5f6a7b';
 // eslint-disable-next-line security/detect-object-injection -- key is always one of this entry's own fixed `env` names
 const readEnv = (env: Readonly<Record<string, string>>, key: string): string => env[key] ?? '';
 
+/** The refund trigger's own fixed webhook path segment. */
+export const REFUND_TRIGGER_WEBHOOK_ID = 'd4a8f1c2-6e3b-4b7a-9c5d-1e2f3a4b5c6d';
+
 export const WORKFLOWS: readonly WorkflowEntry[] = [
   { id: CONFIG_LOADER_ID, name: 'Load config', file: 'load-config.json', publish: true, liveTrigger: false },
   { id: ERROR_WORKFLOW_ID, name: 'Error handler', file: 'error-handler.json', publish: true, liveTrigger: false },
@@ -44,6 +47,8 @@ export const WORKFLOWS: readonly WorkflowEntry[] = [
   { id: 'nbcIntakeOrder01', name: 'Intake order', file: 'intake-order.json', publish: true, liveTrigger: false },
   { id: 'nbcCancelOrder01', name: 'Cancel order', file: 'cancel-order.json', publish: true, liveTrigger: false },
   { id: 'nbcShopifyCancel', name: 'Shopify cancellations', file: 'shopify-cancellations.json', publish: true, liveTrigger: true },
+  { id: 'nbcRefundOrder01', name: 'Refund order', file: 'refund-order.json', publish: true, liveTrigger: false },
+  { id: 'nbcShopifyRefund', name: 'Shopify refunds', file: 'shopify-refunds.json', publish: true, liveTrigger: true },
   { id: 'nbcShopifyOrders', name: 'Shopify orders', file: 'shopify-orders.json', publish: true, liveTrigger: true },
   { id: 'nbcDevHarness001', name: 'Dev harness', file: 'dev-harness.json', publish: true, liveTrigger: false, webhookPath: 'dev' },
 ];
@@ -154,6 +159,24 @@ export const CODE_NODES: readonly CodeNodeEntry[] = [
     node: 'Build cancellation notice',
     source: 'src/nodes/cancel-notice.ts',
     why: "writes the owner's cancellation notice from an en/es message table with the Bogota time and a readable reason",
+  },
+  {
+    file: 'refund-order.json',
+    node: 'Normalize refund',
+    source: 'src/nodes/normalize-refund.ts',
+    why: 'validates the refund payload and sums the money that moved back from its transactions',
+  },
+  {
+    file: 'refund-order.json',
+    node: 'Check config',
+    source: 'src/nodes/check-config.ts',
+    why: 'validates the hand-edited config before a refund touches the sheet',
+  },
+  {
+    file: 'refund-order.json',
+    node: 'Build refund notice',
+    source: 'src/nodes/refund-notice.ts',
+    why: "decides the row's status and writes the owner's refund notice from an en/es message table with the Bogota time",
   },
   {
     file: 'reorder-reminder.json',

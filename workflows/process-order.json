@@ -684,7 +684,7 @@
       "parameters": {
         "resource": "database",
         "operation": "executeQuery",
-        "query": "SELECT\n  EXISTS (SELECT 1 FROM order_cancellations WHERE order_id = $1) AS cancelled,\n  EXISTS (\n    SELECT 1 FROM orders this_order\n    JOIN orders later ON later.customer_id = this_order.customer_id AND later.received_at > this_order.received_at\n    WHERE this_order.order_id = $1\n      AND NOT EXISTS (SELECT 1 FROM order_cancellations c WHERE c.order_id = later.order_id)\n  ) AS reordered,\n  EXISTS (SELECT 1 FROM orders WHERE order_id = $1) AS recorded;\n",
+        "query": "SELECT\n  EXISTS (SELECT 1 FROM order_cancellations WHERE order_id = $1) AS cancelled,\n  EXISTS (\n    SELECT 1 FROM orders o\n    WHERE o.order_id = $1 AND o.total_amount > 0\n      AND (SELECT COALESCE(sum(r.amount), 0) FROM order_refunds r WHERE r.order_id = o.order_id) >= o.total_amount\n  ) AS refunded,\n  EXISTS (\n    SELECT 1 FROM orders this_order\n    JOIN orders later ON later.customer_id = this_order.customer_id AND later.received_at > this_order.received_at\n    WHERE this_order.order_id = $1\n      AND NOT EXISTS (SELECT 1 FROM order_cancellations c WHERE c.order_id = later.order_id)\n  ) AS reordered,\n  EXISTS (SELECT 1 FROM orders WHERE order_id = $1) AS recorded;\n",
         "options": {
           "queryReplacement": "={{ $('When called').first().json.order.order_id }}",
           "queryBatching": "independently"

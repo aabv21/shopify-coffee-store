@@ -1,0 +1,11 @@
+{
+  "id": 9000000001,
+  "admin_graphql_api_id": "gid://shopify/Refund/9000000001",
+  "order_id": 7000000001,
+  "created_at": "2026-11-05T10:30:00-05:00",
+  "note": "One bag arrived damaged",
+  "refund_line_items": [{ "id": 1, "quantity": 1, "line_item_id": 11 }],
+  "transactions": [
+    { "id": 21, "kind": "refund", "status": "success", "amount": "24000.00", "currency": "COP" }
+  ]
+}
