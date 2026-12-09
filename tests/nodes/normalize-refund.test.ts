@@ -30,6 +30,11 @@ it('sums every refund transaction and ignores sales, failures and errors', () =>
   expect(run({ ...fixture, transactions }).amount).toBe(15000.5);
 });
 
+it('prefers the shop-currency amount of a transaction over its presentment amount', () => {
+  const transactions = [{ kind: 'refund', status: 'success', amount: '12.00', currency: 'USD', amount_set: { shop_money: { amount: '48000.00', currency_code: 'COP' } } }];
+  expect(run({ ...fixture, transactions }).amount).toBe(48000);
+});
+
 it('a refund with no transactions has an amount of 0', () => {
   expect(run({ ...fixture, transactions: [] }).amount).toBe(0);
   expect(run({ ...fixture, transactions: undefined }).amount).toBe(0);

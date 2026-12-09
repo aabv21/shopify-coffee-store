@@ -66,7 +66,7 @@ it('the idempotency gate inserts on the primary key and tests the returned id', 
   expect(recordOrder).toContain("VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, '')::numeric)");
   expect(recordOrder).toContain('ON CONFLICT (order_id) DO NOTHING RETURNING order_id');
   expect(node('intake-order.json', 'Record order').parameters.options).toMatchObject({
-    queryReplacement: "={{ $json.order_id }},{{ $json.order_number }},{{ $json.customer_id ?? '' }},{{ $json.total ?? '' }}",
+    queryReplacement: "={{ $json.order_id }},{{ $json.order_number }},{{ $json.customer_id ?? '' }},{{ $('When called').first().json.total_price_set?.shop_money?.amount ?? $json.total ?? '' }}",
   });
   const gate = node('intake-order.json', 'Is new order?').parameters;
   const conditions = gate.conditions as { conditions: { leftValue: string; operator: { operation: string } }[] };
@@ -303,13 +303,16 @@ it('cancel-order marks the Orders row by order_number, then emails the owner in 
   expect(targets('cancel-order.json', 'Mark order cancelled')).toEqual(['Collect notice input']);
   expect(targets('cancel-order.json', 'Build cancellation notice')).toEqual(['Email owner']);
 });
-it('after the wait, process-order checks the order status and a cancelled order reaches neither the guide nor the reminder', () => {
+it('after the wait, process-order checks the order status and a cancelled or fully refunded order reaches neither the guide nor the reminder', () => {
   expect(targets('process-order.json', 'Wait before guide')).toEqual(['Check order status']);
   expect(targets('process-order.json', 'Check order status')).toEqual(['Still active?']);
   expect(targets('process-order.json', 'Still active?', 0)).toEqual(['Read brewing guides']);
   expect(targets('process-order.json', 'Still active?', 1)).toEqual([]);
   const gate = node('process-order.json', 'Still active?').parameters.conditions as { conditions: { leftValue: string; operator: { type: string; operation: string } }[] };
-  expect(gate.conditions).toMatchObject([{ leftValue: '={{ $json.cancelled }}', operator: { type: 'boolean', operation: 'false' } }]);
+  expect(gate.conditions).toMatchObject([
+    { leftValue: '={{ $json.cancelled }}', operator: { type: 'boolean', operation: 'false' } },
+    { leftValue: '={{ $json.refunded }}', operator: { type: 'boolean', operation: 'false' } },
+  ]);
 });
 it("Record cancellation and process-order's Check order status run exactly CANCELLATION_SQL and ORDER_STATUS_SQL", () => {
   expect(node('cancel-order.json', 'Record cancellation').parameters.query).toBe(CANCELLATION_SQL);
@@ -353,7 +356,10 @@ it('refund-order records the refund behind a gate on the refund id, and a repeat
   expect(targets('refund-order.json', 'Record refund')).toEqual(['Is first refund?']);
   const gate = node('refund-order.json', 'Is first refund?').parameters.conditions as { conditions: { leftValue: string; operator: { operation: string } }[] };
   expect(gate.conditions).toMatchObject([{ leftValue: '={{ $json.refund_id }}', operator: { operation: 'notEmpty' } }]);
-  expect(targets('refund-order.json', 'Is first refund?', 0)).toEqual(['Read refund totals']);
+  expect(targets('refund-order.json', 'Is first refund?', 0)).toEqual(['Load config']);
+  // The sum is read after the config checks, as late as possible before the sheet write, so two refunds in flight write the latest total.
+  expect(targets('refund-order.json', 'Check config')).toEqual(['Read refund totals']);
+  expect(targets('refund-order.json', 'Read refund totals')).toEqual(['Collect notice input']);
   expect(targets('refund-order.json', 'Is first refund?', 1)).toEqual([]);
 });
 it('refund-order marks the Orders row by order_number with status and refunded_amount, then emails the owner in plain text', () => {
@@ -364,6 +370,8 @@ it('refund-order marks the Orders row by order_number with status and refunded_a
   expect(columns.schema.map((c) => c.id)).toEqual(['order_number', 'status', 'refunded_amount']);
   expect(mark.options).toMatchObject({ cellFormat: 'RAW' });
   expect(JSON.stringify(mark)).toContain('config.google.orders_sheet_id');
+  // Explicit, not the node's default: a missing refunded_amount header is appended on the first refund.
+  expect(mark.options).toMatchObject({ handlingExtraData: 'insertInNewColumn' });
   const row = params('refund-order.json', 'Collect refunded row');
   expect(row).toContain('$json.status');
   expect(row).toContain('$json.refunded_amount');
@@ -379,8 +387,10 @@ it("Record refund and Read refund totals run exactly REFUND_SQL and REFUND_TOTAL
   expect(node('refund-order.json', 'Read refund totals').parameters.query).toBe(REFUND_TOTALS_SQL);
   expect(node('reorder-reminder.json', 'Check order status').parameters.query).toBe(ORDER_STATUS_SQL);
 });
-it('intake-order stores the order total, and the dev harness reaches refund-order', () => {
-  expect(node('intake-order.json', 'Record order').parameters.options).toMatchObject({ queryReplacement: expect.stringContaining('$json.total') as string });
+it('intake-order stores the order total in the shop currency when Shopify sends one, and the dev harness reaches refund-order', () => {
+  const replacement = (node('intake-order.json', 'Record order').parameters.options as { queryReplacement: string }).queryReplacement;
+  expect(replacement).toContain('total_price_set?.shop_money?.amount');
+  expect(replacement).toContain('$json.total');
   const rules = (node('dev-harness.json', 'Route by target').parameters.rules as { values: { outputKey: string }[] }).values;
   const index = rules.findIndex((r) => r.outputKey === 'refund-order');
   expect(index).toBeGreaterThanOrEqual(0);
@@ -432,6 +442,8 @@ it("the reminder's Check order status runs exactly ORDER_STATUS_SQL", () => {
   expect(node('reorder-reminder.json', 'Check order status').parameters.query).toBe(ORDER_STATUS_SQL);
   expect(node('reorder-reminder.json', 'Check order status').parameters.options).toMatchObject({ queryReplacement: "={{ $('When called').first().json.order.order_id }}" });
 });
-it('the reminder hands Build reorder reminder the status the query read, recorded included', () => {
-  expect(params('reorder-reminder.json', 'Collect reminder input')).toContain('recorded: $json.recorded');
+it('the reminder hands Build reorder reminder the status the query read, recorded and refunded included', () => {
+  const p = params('reorder-reminder.json', 'Collect reminder input');
+  expect(p).toContain('recorded: $json.recorded');
+  expect(p).toContain('refunded: $json.refunded');
 });

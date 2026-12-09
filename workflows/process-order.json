@@ -645,7 +645,7 @@
       "parameters": {
         "width": 2600,
         "height": 160,
-        "content": "## Brewing guide (after the wait)\nAfter guide_delay_minutes, checks the order's status: a cancelled order stops here. Otherwise emails the customer one HTML email with a guide per brew method among the order's known variants, in the order's locale (else config.default_locale). Sends nothing without an email address or a known brew method. Then, only when the customer accepted marketing, starts Reorder reminder without waiting for it."
+        "content": "## Brewing guide (after the wait)\nAfter guide_delay_minutes, checks the order's status: a cancelled order, or one refunded in full, stops here. Otherwise emails the customer one HTML email with a guide per brew method among the order's known variants, in the order's locale (else config.default_locale). Sends nothing without an email address or a known brew method. Then, only when the customer accepted marketing, starts Reorder reminder without waiting for it."
       }
     },
     {
@@ -718,6 +718,16 @@
                 "singleValue": true
               },
               "leftValue": "={{ $json.cancelled }}",
+              "rightValue": ""
+            },
+            {
+              "id": "30000000-0024-4000-8000-0000000a0002",
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              },
+              "leftValue": "={{ $json.refunded }}",
               "rightValue": ""
             }
           ]

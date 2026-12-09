@@ -40,7 +40,14 @@ export interface ShopifyRefundPayload {
   order_id?: number | string | null | undefined;
   created_at?: string | undefined;
   note?: string | null | undefined;
-  transactions?: { kind?: string | undefined; status?: string | undefined; amount?: string | number | null | undefined; currency?: string }[] | undefined;
+  transactions?: {
+    kind?: string | undefined;
+    status?: string | undefined;
+    amount?: string | number | null | undefined;
+    currency?: string;
+    /** The amount in the shop's currency, when Shopify sends it; `amount` is in the transaction's own currency. */
+    amount_set?: { shop_money?: { amount?: string | number | null; currency_code?: string } };
+  }[] | undefined;
 }
 
 export interface NormalizedRefund {

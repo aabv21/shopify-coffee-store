@@ -121,7 +121,7 @@
       "id": "f-orders",
       "from": "workflows",
       "to": "orders",
-      "label": "id, number, customer id",
+      "label": "id, number, customer, total",
       "classification": "kept",
       "variant": "emphasis",
       "fromSide": "top",

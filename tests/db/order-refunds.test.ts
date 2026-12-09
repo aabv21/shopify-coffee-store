@@ -1,5 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PGlite } from '@electric-sql/pglite';
+import { run as reminder } from '../../src/nodes/reorder-reminder.ts';
+import { run as normalize } from '../../src/nodes/normalize-order.ts';
+import { fx } from '../lib/orders.ts';
 import { CANCELLATION_SQL, freshAppDb, ORDER_STATUS_SQL, REFUND_SQL, REFUND_TOTALS_SQL, workflowQuery } from '../lib/pglite.ts';
 
 const RECORD_ORDER = workflowQuery('intake-order.json', 'Record order');
@@ -117,5 +121,31 @@ describe('the status check', () => {
   it('an order the store never recorded reads not refunded', async () => {
     const pg = await fresh();
     expect(await refundedFlag(pg, '9999999999999')).toBe(false);
+  });
+});
+
+describe('the reminder and the guide, end to end from the status query', () => {
+  const assignment = (file: string, node: string, name: string): string => {
+    const wf = JSON.parse(readFileSync(`workflows/${file}`, 'utf8')) as { nodes: { name: string; parameters: { assignments?: { assignments: { name: string; value: string }[] } } }[] };
+    const value = wf.nodes.find((n) => n.name === node)?.parameters.assignments?.assignments.find((a) => a.name === name)?.value ?? '';
+    return value.replace(/^=\{\{\s*/, '').replace(/\s*\}\}$/, '');
+  };
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval -- evaluates this repo's own committed workflow expression, never input
+  const evaluate = (expression: string, $json: unknown): unknown => (new Function('$json', `return (${expression});`) as (json: unknown) => unknown)($json);
+
+  it('a fully refunded order reaches the reminder as skipped, a partly refunded one does not', async () => {
+    const pg = await fresh();
+    await record(pg, '7000000001', '84000');
+    const order = { ...normalize(fx('two-methods')), order_id: '7000000001', customer_id: '8000000001' };
+    const send = async (): Promise<string> => {
+      const row = (await pg.query(ORDER_STATUS_SQL, ['7000000001'])).rows[0];
+      const status = evaluate(assignment('reorder-reminder.json', 'Collect reminder input', 'status'), row) as Parameters<typeof reminder>[0]['status'];
+      const out = reminder({ order, variants: [], status, store: 'nubandina-demo', days: 21 });
+      return out.reason;
+    };
+    await refund(pg, '9000000001', '7000000001', '24000');
+    expect(await send()).not.toBe('refunded');
+    await refund(pg, '9000000002', '7000000001', '60000');
+    expect(await send()).toBe('refunded');
   });
 });

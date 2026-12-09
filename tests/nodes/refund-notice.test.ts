@@ -20,14 +20,14 @@ it('a partial refund sets "partially refunded" with the running total and writes
       'Refunded so far: 24,000 COP',
       'Refunded at: 2026-11-05 10:30 America/Bogota',
       'Note: One bag arrived damaged',
-      'Its Orders row now reads "partially refunded". The reorder reminder still goes out.',
+      'Its Orders row now reads "partially refunded". A partial refund does not stop the reorder reminder.',
     ].join('\n'),
   }));
 
 it('a refund that covers the order sets "refunded" and says the reminder is off', () => {
   const out = run({ ...base, totals: { refunded_total: 84000, fully_refunded: true, cancelled: false } });
   expect([out.status, out.refunded_amount, out.subject]).toEqual(['refunded', 84000, 'Order #T1001 refunded']);
-  expect(out.text).toContain('Its Orders row now reads "refunded". No reorder reminder goes out for it.');
+  expect(out.text).toContain('Its Orders row now reads "refunded". No reorder reminder goes out for it, and a brewing guide still waiting is dropped.');
 });
 
 it('a refund on a cancelled order keeps the row "cancelled" and still reports the amount', () => {
@@ -37,8 +37,14 @@ it('a refund on a cancelled order keeps the row "cancelled" and still reports th
   expect(out.text).toContain('Its Orders row keeps "cancelled"; the refunded amount is filled in.');
 });
 
-it('an order with no known total is never called fully refunded', () =>
-  expect(run({ ...base, totals: { refunded_total: 84000, fully_refunded: null, cancelled: false } }).status).toBe('partially refunded'));
+it('an order with no known total is never called fully or partially refunded, and the notice says so', () => {
+  const out = run({ ...base, totals: { refunded_total: 84000, fully_refunded: null, cancelled: false } });
+  expect([out.status, out.refunded_amount, out.subject]).toEqual(['refunded (order total unknown)', 84000, 'Order #T1001 refunded (order total unknown)']);
+  expect(out.text).toContain('Order #T1001 was refunded in Shopify; its total was not recorded, so it is not known whether this covers the order.');
+  expect(out.text).toContain('Its Orders row now reads "refunded (order total unknown)" with the amount refunded. The reorder reminder is not stopped.');
+  const es = run({ ...base, team_locale: 'es', totals: { refunded_total: 84000, fully_refunded: null, cancelled: false } });
+  expect(es.subject).toBe('Pedido #T1001 reembolsado (total del pedido desconocido)');
+});
 
 it('writes the Spanish notice when team_locale is es', () =>
   expect(run({ ...base, team_locale: 'es' })).toEqual({
@@ -51,7 +57,7 @@ it('writes the Spanish notice when team_locale is es', () =>
       'Reembolsado hasta ahora: 24.000 COP',
       'Reembolsado el: 2026-11-05 10:30 America/Bogota',
       'Nota: One bag arrived damaged',
-      'Su fila en Orders ahora dice "partially refunded". El recordatorio de recompra se envía igual.',
+      'Su fila en Orders ahora dice "partially refunded". Un reembolso parcial no detiene el recordatorio de recompra.',
     ].join('\n'),
   }));
 

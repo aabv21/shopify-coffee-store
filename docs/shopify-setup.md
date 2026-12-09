@@ -110,7 +110,7 @@ The core order workflow (`process-order`) logs every order to a Google Sheet, no
 
 **Upgrading an existing sheet:** add the `status` column header after `free_shipping`. Without it, `Upsert order row` fails with `Column names were updated after the node's setup`. Rows written before the upgrade keep a blank `status`.
 
-**Upgrading for refunds:** add the `refunded_amount` column header after `status`. `refund-order`'s update matches by `order_number` and writes `status` and `refunded_amount`; without the header, the update fails and the `error-handler` email reaches the owner. `Upsert order row` never writes this column, so a missing header doesn't affect new orders.
+**Upgrading for refunds:** add the `refunded_amount` column header after `status`. `refund-order`'s update matches by `order_number` and writes `status` and `refunded_amount`, with `handlingExtraData` set to `insertInNewColumn`: adding the header first keeps the column order tidy, but a missing header is appended at the end of the header row on the first refund, with no error. `Upsert order row` never writes this column, so a missing header doesn't affect new orders. A refund for an order whose row isn't in the sheet is skipped silently, and the owner email still goes out.
 
 ## 10. Add Spanish
 

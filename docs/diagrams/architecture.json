@@ -45,7 +45,7 @@
       "id": "ngrok",
       "type": "security",
       "label": "ngrok",
-      "sublabel": "two webhook paths only",
+      "sublabel": "3 webhook paths only",
       "pos": [
         246,
         300

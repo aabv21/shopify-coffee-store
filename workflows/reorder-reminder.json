@@ -103,7 +103,7 @@
               "id": "90000000-0004-4000-8000-0000000a0003",
               "name": "status",
               "type": "object",
-              "value": "={{ { cancelled: $json.cancelled, reordered: $json.reordered, recorded: $json.recorded } }}"
+              "value": "={{ { cancelled: $json.cancelled, refunded: $json.refunded, reordered: $json.reordered, recorded: $json.recorded } }}"
             },
             {
               "id": "90000000-0004-4000-8000-0000000a0004",
@@ -220,7 +220,7 @@
       "parameters": {
         "width": 880,
         "height": 160,
-        "content": "## Wait, then re-check\nStarted by Process order only when the customer accepted marketing at checkout. Waits reorder_reminder_days, then reads the order's status again: a cancelled order, or one the same customer has since followed with another uncancelled order, gets nothing."
+        "content": "## Wait, then re-check\nStarted by Process order only when the customer accepted marketing at checkout. Waits reorder_reminder_days, then reads the order's status again: a cancelled order, one refunded in full, or one the same customer has since followed with another uncancelled order, gets nothing."
       }
     },
     {
