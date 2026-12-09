@@ -322,9 +322,9 @@ it('every workflow names nbcErrorHandler1 except error-handler and load-config',
     expect((w.settings as Record<string, unknown>).errorWorkflow, file).toBe(expected);
   }
 });
-it('the order row gains a status column, and the dev harness reaches cancel-order', () => {
+it('the order row ends with status and from_finder columns, and the dev harness reaches cancel-order', () => {
   const schema = (node('process-order.json', 'Upsert order row').parameters.columns as { schema: { id: string }[] }).schema.map((c) => c.id);
-  expect(schema.at(-1)).toBe('status');
+  expect(schema.slice(-2)).toEqual(['status', 'from_finder']);
   const rules = (node('dev-harness.json', 'Route by target').parameters.rules as { values: { outputKey: string }[] }).values;
   const index = rules.findIndex((r) => r.outputKey === 'cancel-order');
   expect(index).toBeGreaterThanOrEqual(0);

@@ -55,6 +55,27 @@ describe('addToCart through Shopify.actions', () => {
   });
 });
 
+describe('addToCart line properties', () => {
+  const PROPERTIES = { ...OPTIONS, properties: { _source: 'coffee-finder' } };
+
+  it('sends them as line attributes through Shopify.actions', async () => {
+    const actions = stubActions(() => Promise.resolve({}));
+    await addToCart('2001', PROPERTIES);
+    expect(actions.updateCart).toHaveBeenCalledWith(
+      { lines: [{ merchandiseId: '2001', quantity: 1, attributes: [{ key: '_source', value: 'coffee-finder' }] }] },
+      { event: { context: 'standard-action' } },
+    );
+  });
+
+  it('sends them as properties through the Cart AJAX fallback', async () => {
+    const fetchMock = vi.fn(() => Promise.resolve({ ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+    await addToCart('2001', PROPERTIES);
+    expect(fetchMock).toHaveBeenCalledWith('/cart/add.js', expect.objectContaining({ body: '{"items":[{"id":2001,"quantity":1,"properties":{"_source":"coffee-finder"}}]}' }));
+  });
+});
+
 describe('addToCart through the Cart AJAX fallback', () => {
   it('posts the variant and goes to the cart', async () => {
     const fetchMock = vi.fn(() => Promise.resolve({ ok: true }));

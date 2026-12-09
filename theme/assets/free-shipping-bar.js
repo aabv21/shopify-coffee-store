@@ -2,10 +2,17 @@
 
 // src/theme/cart-add.ts
 async function addToCart(variantId, o) {
+  const properties = o.properties ?? {};
+  const entries = Object.entries(properties);
   const actions = window.Shopify?.actions;
   if (actions) {
+    const line = {
+      merchandiseId: variantId,
+      quantity: 1,
+      ...entries.length > 0 && { attributes: entries.map(([key, value]) => ({ key, value })) }
+    };
     const result = await actions.updateCart(
-      { lines: [{ merchandiseId: variantId, quantity: 1 }] },
+      { lines: [line] },
       { event: { context: "standard-action" } }
     );
     if (result.userErrors && result.userErrors.length > 0) return { ok: false, warnings: [] };
@@ -21,7 +28,7 @@ async function addToCart(variantId, o) {
   const response = await fetch(`${o.cartAddUrl}.js`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ items: [{ id: Number(variantId), quantity: 1 }] })
+    body: JSON.stringify({ items: [{ id: Number(variantId), quantity: 1, ...entries.length > 0 && { properties } }] })
   });
   if (!response.ok) return { ok: false, warnings: [] };
   if (o.openCart) window.location.assign(o.cartUrl);

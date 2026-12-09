@@ -46,6 +46,7 @@ function normalizeLine(item: NonNullable<ShopifyOrderPayload['line_items']>[numb
     variant_title: title === '' || title === 'Default Title' ? null : title,
     sku: item.sku ?? null,
     quantity: item.quantity,
+    from_finder: (item.properties ?? []).some((p) => p.name === '_source' && p.value === 'coffee-finder'),
   };
 }
 

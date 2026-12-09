@@ -219,7 +219,7 @@ describe('coffee finder add to cart', () => {
     const button = await recommendNarino();
     button.click();
     await vi.waitFor(() => expect(status().dataset.state).toBe('success'));
-    expect(actions.updateCart).toHaveBeenCalledWith({ lines: [{ merchandiseId: '2001', quantity: 1 }] }, { event: { context: 'standard-action' } });
+    expect(actions.updateCart).toHaveBeenCalledWith({ lines: [{ merchandiseId: '2001', quantity: 1, attributes: [{ key: '_source', value: 'coffee-finder' }] }] }, { event: { context: 'standard-action' } });
     expect(actions.openCart).toHaveBeenCalled();
     expect(status().textContent).toBe(ADDED);
     expect(button.hasAttribute('aria-busy')).toBe(false);
@@ -277,7 +277,7 @@ describe('coffee finder add to cart', () => {
     const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => undefined);
     (await recommendNarino()).click();
     await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/cart'));
-    expect(fetchMock).toHaveBeenCalledWith('/cart/add.js', expect.objectContaining({ method: 'POST', body: '{"items":[{"id":2001,"quantity":1}]}' }));
+    expect(fetchMock).toHaveBeenCalledWith('/cart/add.js', expect.objectContaining({ method: 'POST', body: '{"items":[{"id":2001,"quantity":1,"properties":{"_source":"coffee-finder"}}]}' }));
     expect(status().textContent).toBe(ADDED);
   });
 

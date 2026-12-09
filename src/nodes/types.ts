@@ -30,6 +30,8 @@ export interface ShopifyOrderPayload {
     variant_title?: string | null;
     sku?: string | null;
     quantity: number;
+    /** Line-item properties; the coffee finder adds the hidden `_source: coffee-finder`. */
+    properties?: { name: string; value: string }[] | null;
   }[];
 }
 
@@ -40,6 +42,8 @@ export interface OrderLine {
   variant_title: string | null;
   sku: string | null;
   quantity: number;
+  /** True when the coffee finder's Add button put this line in the cart. */
+  from_finder: boolean;
 }
 
 export interface NormalizedOrder {
@@ -80,6 +84,8 @@ export interface OrderRow {
   total: number;
   free_shipping: 'yes' | 'no';
   status: 'placed';
+  /** `yes` when any line of the order came from the coffee finder. */
+  from_finder: 'yes' | 'no';
 }
 
 export interface VariantInfo {

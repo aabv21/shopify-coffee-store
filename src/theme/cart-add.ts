@@ -6,6 +6,8 @@ export interface CartAddOptions {
   cartUrl: string;
   /** Open the cart drawer (or, in the fallback, the cart page) after a successful add. */
   openCart: boolean;
+  /** Hidden line-item properties (underscore-prefixed names never show at checkout), carried into the order. */
+  properties?: Record<string, string>;
 }
 
 export interface CartAddResult {
@@ -15,10 +17,17 @@ export interface CartAddResult {
 
 /** A rejection (a network failure) propagates; a refusal from Shopify comes back as `ok: false`. */
 export async function addToCart(variantId: string, o: CartAddOptions): Promise<CartAddResult> {
+  const properties = o.properties ?? {};
+  const entries = Object.entries(properties);
   const actions = window.Shopify?.actions;
   if (actions) {
+    const line = {
+      merchandiseId: variantId,
+      quantity: 1,
+      ...(entries.length > 0 && { attributes: entries.map(([key, value]) => ({ key, value })) }),
+    };
     const result = await actions.updateCart(
-      { lines: [{ merchandiseId: variantId, quantity: 1 }] },
+      { lines: [line] },
       { event: { context: 'standard-action' } },
     );
     if (result.userErrors && result.userErrors.length > 0) return { ok: false, warnings: [] };
@@ -36,7 +45,7 @@ export async function addToCart(variantId: string, o: CartAddOptions): Promise<C
   const response = await fetch(`${o.cartAddUrl}.js`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ items: [{ id: Number(variantId), quantity: 1 }] }),
+    body: JSON.stringify({ items: [{ id: Number(variantId), quantity: 1, ...(entries.length > 0 && { properties }) }] }),
   });
   if (!response.ok) return { ok: false, warnings: [] };
   if (o.openCart) window.location.assign(o.cartUrl);

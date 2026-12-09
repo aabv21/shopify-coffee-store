@@ -5,6 +5,8 @@ import { addToCart } from './cart-add.ts';
 import './shopify-actions.d.ts';
 
 const TAG_NAME = 'coffee-finder';
+// Read back by `normalize-order` to fill the order row's `from_finder` column.
+const FINDER_PROPERTIES = { _source: 'coffee-finder' };
 
 type StatusState = 'success' | 'error';
 
@@ -191,6 +193,7 @@ class CoffeeFinder extends HTMLElement {
         cartAddUrl: this.dataset.cartAddUrl ?? '/cart/add',
         cartUrl: this.dataset.cartUrl ?? '/cart',
         openCart: true,
+        properties: FINDER_PROPERTIES,
       });
       if (result.ok) this.setStatus(status, 'success', this.successText(addedText, result.warnings));
       else this.setStatus(status, 'error', errorText);
