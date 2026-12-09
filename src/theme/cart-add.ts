@@ -1,3 +1,5 @@
+import type { UpdateCartResult } from './shopify-actions.d.ts';
+
 // Adds one unit of a variant to the cart, shared by the coffee finder and the free-shipping bar.
 export interface CartAddOptions {
   /** `routes.cart_add_url`, for the Cart AJAX fallback. */
@@ -26,10 +28,19 @@ export async function addToCart(variantId: string, o: CartAddOptions): Promise<C
       quantity: 1,
       ...(entries.length > 0 && { attributes: entries.map(([key, value]) => ({ key, value })) }),
     };
-    const result = await actions.updateCart(
-      { lines: [line] },
-      { event: { context: 'standard-action' } },
-    );
+    const send = (l: typeof line) => actions.updateCart({ lines: [l] }, { event: { context: 'standard-action' } });
+    const bare = { merchandiseId: variantId, quantity: 1 };
+    let result: UpdateCartResult;
+    try {
+      result = await send(line);
+    } catch (err: unknown) {
+      if (!('attributes' in line)) throw err;
+      result = { userErrors: [{ message: 'attributes refused' }] };
+    }
+    if (result.userErrors && result.userErrors.length > 0 && 'attributes' in line) {
+      // Attribution is best-effort: if the platform refuses the attributes, the shopper still gets the bag.
+      result = await send(bare);
+    }
     if (result.userErrors && result.userErrors.length > 0) return { ok: false, warnings: [] };
     if (o.openCart) {
       // The add already succeeded; opening the drawer is best-effort and can't undo that.

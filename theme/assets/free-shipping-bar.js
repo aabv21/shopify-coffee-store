@@ -11,10 +11,18 @@ async function addToCart(variantId, o) {
       quantity: 1,
       ...entries.length > 0 && { attributes: entries.map(([key, value]) => ({ key, value })) }
     };
-    const result = await actions.updateCart(
-      { lines: [line] },
-      { event: { context: "standard-action" } }
-    );
+    const send = (l) => actions.updateCart({ lines: [l] }, { event: { context: "standard-action" } });
+    const bare = { merchandiseId: variantId, quantity: 1 };
+    let result;
+    try {
+      result = await send(line);
+    } catch (err) {
+      if (!("attributes" in line)) throw err;
+      result = { userErrors: [{ message: "attributes refused" }] };
+    }
+    if (result.userErrors && result.userErrors.length > 0 && "attributes" in line) {
+      result = await send(bare);
+    }
     if (result.userErrors && result.userErrors.length > 0) return { ok: false, warnings: [] };
     if (o.openCart) {
       try {

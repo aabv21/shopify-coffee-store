@@ -54,7 +54,7 @@ shipping threshold, updating live as the cart changes.
   `pickSuggestion(candidates, remainingCents)`: the cheapest bag that is in stock and covers the
   remaining amount (the first on a tie), or none once free shipping is reached or when no bag
   covers the gap.
-- `src/theme/cart-add.ts` — `addToCart(variantId, { cartAddUrl, cartUrl, openCart })`, shared by
+- `src/theme/cart-add.ts` — `addToCart(variantId, { cartAddUrl, cartUrl, openCart, properties? })`, shared by
   the finder and the bar: `Shopify.actions.updateCart`, or the Cart AJAX API when the page lacks it.
   `openCart` opens the drawer after a successful add (and, in the fallback, goes to the cart page).
 - `src/theme/free-shipping-bar.ts` — the `<free-shipping-bar>` custom element. Bundled by
@@ -178,11 +178,11 @@ unchanged (`\/` parses back to `/`). The runtime reads the script with `JSON.par
 and renders every field with `textContent`, never `innerHTML`.
 
 **Adding to cart.** `coffee-finder.ts` prefers the platform's `Shopify.actions.updateCart`, passing
-the chosen variant and `{ event: { context: 'standard-action' } }`; a non-empty `userErrors` shows
+the chosen variant, the hidden line attribute `_source: coffee-finder`, and `{ event: { context: 'standard-action' } }` (if the platform refuses the attribute, it retries once without it so the bag still lands); a non-empty `userErrors` shows
 the configured error text. Otherwise it shows the added text, followed by any `warnings` messages
 (such as an adjusted quantity), and then opens the cart; a failure to open the cart only logs a
 console warning, so it can't turn a real add into a reported error. When `Shopify.actions` is
-absent, it falls back to the Cart AJAX API (`POST ${cartAddUrl}.js`), navigating to the cart only
+absent, it falls back to the Cart AJAX API (`POST ${cartAddUrl}.js`, with the same value as a line property), navigating to the cart only
 on an OK response and otherwise showing the error text. A thrown or rejected call either way also
 shows the error text and re-enables the add button.
 

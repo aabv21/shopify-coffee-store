@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { FINDER_PROPERTY, FINDER_VALUE } from '../../src/lib/finder-source.ts';
 import { run } from '../../src/nodes/normalize-order.ts';
 import { fx } from '../lib/orders.ts';
 
@@ -108,7 +109,7 @@ it('counts only an explicit true as marketing consent', () => {
   }
 });
 
-const finderProperty = { name: '_source', value: 'coffee-finder' };
+const finderProperty = { name: FINDER_PROPERTY, value: FINDER_VALUE };
 const withProperties = (properties?: { name: string; value: string }[] | null) => {
   const o = fx('two-methods');
   const [first, ...rest] = o.line_items ?? [];
@@ -119,7 +120,13 @@ it('marks a line added from the coffee finder, read from its hidden _source prop
   expect(withProperties([{ name: 'Gift note', value: 'hi' }, finderProperty]).lines[0]?.from_finder).toBe(true);
 });
 it('does not mark a line whose property is missing, empty, or carries another value', () => {
-  for (const properties of [undefined, null, [], [{ name: '_source', value: 'other' }], [{ name: 'source', value: 'coffee-finder' }]]) {
+  for (const properties of [undefined, null, [], [{ name: FINDER_PROPERTY, value: 'other' }], [{ name: 'source', value: FINDER_VALUE }]]) {
     expect(withProperties(properties).lines[0]?.from_finder).toBe(false);
   }
+});
+it('treats a non-array properties field as no finder line instead of throwing', () => {
+  const o = fx('two-methods');
+  const [first, ...rest] = o.line_items ?? [];
+  const bad = { ...(first as NonNullable<typeof first>), properties: 'oops' } as unknown as NonNullable<typeof first>;
+  expect(run({ ...o, line_items: [bad, ...rest] }).lines[0]?.from_finder).toBe(false);
 });

@@ -3,10 +3,11 @@
 import { favoritePicks, isPreferredSize, missingAnswers, parseProducts, readAnswers, recommend, type FinderProduct, type FinderVariant, type Question } from './recommend.ts';
 import { addToCart } from './cart-add.ts';
 import './shopify-actions.d.ts';
+import { FINDER_PROPERTY, FINDER_VALUE } from '../lib/finder-source.ts';
 
 const TAG_NAME = 'coffee-finder';
 // Read back by `normalize-order` to fill the order row's `from_finder` column.
-const FINDER_PROPERTIES = { _source: 'coffee-finder' };
+const FINDER_PROPERTIES = { [FINDER_PROPERTY]: FINDER_VALUE };
 
 type StatusState = 'success' | 'error';
 
