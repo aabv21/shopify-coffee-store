@@ -8,7 +8,7 @@
     "quality_profile": "showcase",
     "viewBox": [
       1230,
-      780
+      830
     ]
   },
   "components": [
@@ -223,6 +223,34 @@
         120,
         64
       ]
+    },
+    {
+      "id": "shopify-refunds",
+      "type": "backend",
+      "label": "shopify-refunds",
+      "sublabel": "HMAC check",
+      "pos": [
+        40,
+        700
+      ],
+      "size": [
+        150,
+        64
+      ]
+    },
+    {
+      "id": "refund-order",
+      "type": "backend",
+      "label": "refund-order",
+      "sublabel": "record · mark · notify",
+      "pos": [
+        246,
+        700
+      ],
+      "size": [
+        120,
+        64
+      ]
     }
   ],
   "connections": [
@@ -236,7 +264,7 @@
       "id": "webhook",
       "from": "shopify",
       "to": "ngrok",
-      "label": "orders/create · cancelled",
+      "label": "orders · refunds",
       "variant": "emphasis"
     },
     {
@@ -428,6 +456,55 @@
       "to": "postgres",
       "label": "wait · re-check",
       "variant": "default"
+    },
+    {
+      "id": "refund-handoff",
+      "from": "shopify-refunds",
+      "to": "refund-order",
+      "label": "payload",
+      "variant": "emphasis"
+    },
+    {
+      "id": "forward-refund",
+      "from": "ngrok",
+      "to": "shopify-refunds",
+      "label": "third path",
+      "variant": "emphasis"
+    },
+    {
+      "id": "fail-shopify-refunds",
+      "from": "shopify-refunds",
+      "to": "error-handler",
+      "label": "on failure",
+      "variant": "security"
+    },
+    {
+      "id": "fail-refund",
+      "from": "refund-order",
+      "to": "error-handler",
+      "label": "on failure",
+      "variant": "security"
+    },
+    {
+      "id": "refund-sheet",
+      "from": "refund-order",
+      "to": "sheets",
+      "label": "mark refunded",
+      "variant": "default"
+    },
+    {
+      "id": "refund-mail",
+      "from": "refund-order",
+      "to": "gmail",
+      "label": "owner notice",
+      "variant": "default"
+    },
+    {
+      "id": "refund-record",
+      "from": "refund-order",
+      "to": "postgres",
+      "label": "record once",
+      "variant": "default"
     }
   ],
   "cards": [
@@ -435,9 +512,9 @@
       "dot": "cyan",
       "title": "Order path",
       "items": [
-        "ngrok forwards only the two Shopify trigger paths",
+        "ngrok forwards only the three Shopify trigger paths",
         "Each entry workflow checks the HMAC and answers 200 on receipt",
-        "intake-order and cancel-order each record once, behind a gate"
+        "intake-order, cancel-order and refund-order each record once, behind a gate"
       ]
     },
     {

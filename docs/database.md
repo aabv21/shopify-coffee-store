@@ -1,6 +1,6 @@
 # How the database is run
 
-One Postgres 17 server holds two databases: `n8n`, n8n's own (workflows, credentials, executions), and `app`, the order backend's (`orders`, `order_cancellations`, and the migration ledger `schema_migrations`). This page covers which role reaches what, every statement the workflow issues and the grant behind it, how schema changes ship, retention, backup and restore, connections, the upgrade path for an existing local volume, and how `node scripts/check-db.ts` proves the protections hold. The [architecture doc](architecture.md) covers the data model's place in the order flow.
+One Postgres 17 server holds two databases: `n8n`, n8n's own (workflows, credentials, executions), and `app`, the order backend's (`orders`, `order_cancellations`, `order_refunds`, and the migration ledger `schema_migrations`). This page covers which role reaches what, every statement the workflow issues and the grant behind it, how schema changes ship, retention, backup and restore, connections, the upgrade path for an existing local volume, and how `node scripts/check-db.ts` proves the protections hold. The [architecture doc](architecture.md) covers the data model's place in the order flow.
 
 ## Roles
 
@@ -15,24 +15,26 @@ One Postgres 17 server holds two databases: `n8n`, n8n's own (workflows, credent
 
 ## Every statement and what covers it
 
-Four Postgres nodes in `workflows/` run as `app_runtime`. Each statement that inserts reads the row too (the conflict check and `RETURNING`), so it needs `SELECT` as well as `INSERT`; this was checked against Postgres 17 with a role that held only `INSERT`, which fails `ON CONFLICT (order_id) DO NOTHING RETURNING order_id` with `permission denied for table orders`. The "Served by" column comes from `EXPLAIN` on Postgres 17.
+Six Postgres nodes in `workflows/` run as `app_runtime`. Each statement that inserts reads the row too (the conflict check and `RETURNING`), so it needs `SELECT` as well as `INSERT`; this was checked against Postgres 17 with a role that held only `INSERT`, which fails `ON CONFLICT (order_id) DO NOTHING RETURNING order_id` with `permission denied for table orders`. The "Served by" column comes from `EXPLAIN` on Postgres 17.
 
 | Workflow › node | Statement | Privileges it needs | Served by |
 |---|---|---|---|
 | `intake-order` › Record order | `INSERT INTO orders (order_id, order_number, customer_id) VALUES ($1, $2, NULLIF($3, '')) ON CONFLICT (order_id) DO NOTHING RETURNING order_id` | `INSERT`; `SELECT` for the conflict check and `RETURNING` | primary key, as the conflict arbiter |
 | `cancel-order` › Record cancellation | `INSERT INTO order_cancellations (order_id) SELECT $1::text WHERE EXISTS (SELECT 1 FROM orders WHERE order_id = $1::text) ON CONFLICT (order_id) DO NOTHING RETURNING order_id` | `INSERT` and `SELECT` on `order_cancellations`; `SELECT` on `orders` | primary keys of both tables |
-| `process-order` › Check order status | `ORDER_STATUS_SQL`: whether the order is cancelled, and whether a later uncancelled order has the same `customer_id` | `SELECT` on both tables | `order_cancellations`' primary key, and `orders_customer_id_received_at_idx` |
+| `refund-order` › Record refund | `INSERT INTO order_refunds (refund_id, order_id, amount) SELECT $1::text, $2::text, $3::numeric WHERE EXISTS (SELECT 1 FROM orders WHERE order_id = $2::text) AND $3::numeric > 0 ON CONFLICT (refund_id) DO NOTHING RETURNING refund_id` | `INSERT` and `SELECT` on `order_refunds`; `SELECT` on `orders` | primary keys of both tables |
+| `refund-order` › Read refund totals | the order number, the sum of its refunds, whether that reaches `orders.total_amount`, and whether it is cancelled | `SELECT` on all three tables | `order_refunds_order_id_idx`, and primary keys |
+| `process-order` › Check order status | `ORDER_STATUS_SQL`: whether the order is cancelled, whether its refunds cover its total, and whether a later uncancelled order has the same `customer_id` | `SELECT` on both tables | `order_cancellations`' primary key, and `orders_customer_id_received_at_idx` |
 | `reorder-reminder` › Check order status | the same statement | `SELECT` on both tables | the same |
 
-So `app_runtime` holds `SELECT, INSERT` on `orders` and on `order_cancellations`, and nothing else: no `UPDATE`, no `DELETE`, no sequence (each key is the Shopify order id, not a generated one), and nothing on `schema_migrations`. A cancellation is an insert, not an update of `orders`, so the role stays insert-only.
+So `app_runtime` holds `SELECT, INSERT` on `orders`, `order_cancellations` and `order_refunds`, and nothing else: no `UPDATE`, no `DELETE`, no sequence (each key is the Shopify order id, not a generated one), and nothing on `schema_migrations`. A cancellation or a refund is an insert, not an update of `orders`, so the role stays insert-only.
 
 ## The checklist
 
 ### 1. Roles
 
-- **The schema owner isn't the runtime role.** `app` owns `orders`, `order_cancellations`, and `schema_migrations`, the latter created under `SET LOCAL ROLE` by `db-migrate`. n8n's app credential, `App DB`, connects as `app_runtime`.
+- **The schema owner isn't the runtime role.** `app` owns `orders`, `order_cancellations`, `order_refunds`, and `schema_migrations`, the latter created under `SET LOCAL ROLE` by `db-migrate`. n8n's app credential, `App DB`, connects as `app_runtime`.
 - **What `app_runtime` can't do.**
-  - **DML only.** It has `SELECT, INSERT` on `orders` and `order_cancellations` and nothing else: no DDL in `app`, no `TRUNCATE`. `001_runtime_role.sql` runs `REVOKE CREATE ON SCHEMA public FROM PUBLIC` and grants it nothing beyond `USAGE`.
+  - **DML only.** It has `SELECT, INSERT` on `orders`, `order_cancellations` and `order_refunds` and nothing else: no DDL in `app`, no `TRUNCATE`. `001_runtime_role.sql` runs `REVOKE CREATE ON SCHEMA public FROM PUBLIC` and grants it nothing beyond `USAGE`.
   - **No wider grants.** No `TRUNCATE`, no `UPDATE`, no `DELETE`, and no column-level grant beyond its table grant.
   - **No membership.** It's a member of no role, so it can't `SET ROLE` to the owner.
   - **No attributes.** `db-migrate` re-asserts `NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS` every time it sets the password.
@@ -45,8 +47,8 @@ So `app_runtime` holds `SELECT, INSERT` on `orders` and on `order_cancellations`
 
 ### 2. Schema
 
-- **Primary keys:** every table has one: `orders (order_id)`, `order_cancellations (order_id)`, and `schema_migrations (filename)`.
-- **Foreign keys:** `order_cancellations.order_id` references `orders (order_id)` `ON DELETE CASCADE`, so deleting an order, as the recovery steps and an erasure request do, removes its cancellation.
+- **Primary keys:** every table has one: `orders (order_id)`, `order_cancellations (order_id)`, `order_refunds (refund_id)`, and `schema_migrations (filename)`.
+- **Foreign keys:** `order_refunds.order_id` references `orders (order_id)` `ON DELETE CASCADE` the same way. `order_cancellations.order_id` references `orders (order_id)` `ON DELETE CASCADE`, so deleting an order, as the recovery steps and an erasure request do, removes its cancellation.
 - **CHECKs on enumerated columns:** none — no table has an enumerated text column.
 - **`NOT NULL`:** set on every required value: `order_id`, `order_number`, `received_at`, `cancelled_at`, and `applied_at`. `orders.customer_id` is the one nullable column: a guest checkout has no Shopify customer.
 - **Timestamps** are `timestamptz` (`received_at`, `cancelled_at`, `applied_at`). This repo has no MySQL.
@@ -72,7 +74,7 @@ The gate's insert and the cancellation insert are served by primary keys, as the
 3. **Applies each pending file in order,** as the superuser over the container's local socket, with `--single-transaction` and `ON_ERROR_STOP`. Each file's transaction first takes a fixed advisory lock (`pg_advisory_xact_lock`), so two runs can't interleave. A concurrent second run then fails on the ledger's primary key instead of recording a file twice. The `INSERT` into `schema_migrations` is the file's last statement, so a failed file leaves no change and no record.
 4. **Sets `app_runtime`'s password and attributes** from `APP_RUNTIME_DB_PASSWORD`, even when no migration ran, with `ALTER ROLE … WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD …`. A hand-granted attribute doesn't survive the next run. `setup-credentials` rebuilds the `App DB` credential from `.env` on every run, so the role's password must follow it the same way. To rotate it, change `.env` and run `pnpm run setup`.
 
-Two migrations ship. `001_runtime_role.sql` creates the role. `002_order_lifecycle.sql` adds `orders.customer_id`, its partial index, and the `order_cancellations` table with its grant, each `IF NOT EXISTS` so a second run changes nothing. `db/schema.sql` stays the baseline `orders` table, so a fresh volume gets `customer_id` from the migration. The offline SQL tests (`tests/db/`) load the baseline and every migration into pglite, which skips only the role, grant, and ownership statements and throws on any other DDL it doesn't know, so a migration can't change the schema in a way the tests miss.
+Three migrations ship. `001_runtime_role.sql` creates the role. `002_order_lifecycle.sql` adds `orders.customer_id`, its partial index, and the `order_cancellations` table with its grant, each `IF NOT EXISTS` so a second run changes nothing. `003_order_refunds.sql` adds `orders.total_amount` (null for an order recorded earlier) and the `order_refunds` table with its index and grant, the same way. `db/schema.sql` stays the baseline `orders` table, so a fresh volume gets `customer_id` from the migration. The offline SQL tests (`tests/db/`) load the baseline and every migration into pglite, which skips only the role, grant, and ownership statements and throws on any other DDL it doesn't know, so a migration can't change the schema in a way the tests miss.
 
 `db-migrate` passes each variable to `docker compose exec` as a bare `-e NAME`. Docker copies the value from `db-migrate`'s own environment, so it never appears in an argument list or in `ps`, and psql reads it with `\getenv`. A password reaches the server only inside `ALTER ROLE … PASSWORD`, which psql quotes itself. `db-migrate` redacts every `.env` secret from psql's output before printing an error.
 
@@ -87,7 +89,7 @@ The ledger already skips applied files, so a second `pnpm run setup` prints `no 
 
 ### 6. Retention
 
-**App tables:** `orders` holds the Shopify order id, the merchant-facing order number, and `customer_id`, the Shopify customer's numeric id (null for a guest) — no name, email, address, or phone. There is no retention job for it, and none is needed: `order_id` and `order_number` aren't personal data on their own, and `orders` is the idempotency gate's own record of which orders have already been seen, which the gate must keep indefinitely to keep working. `customer_id` is pseudonymous personal data: it is kept with its order so the reorder check can tell whether the same customer ordered again, and it is erased on request. A customer erasure request is a manual `DELETE FROM orders WHERE customer_id = '<id>'`, run as the superuser; the cascade removes that customer's rows in `order_cancellations`, and a waiting `reorder-reminder` for such an order then skips itself, because `Check order status` reports it as no longer recorded. That waiting execution still holds the customer's name, email, and order lines until it finishes, for up to `reorder_reminder_days` plus the 168-hour execution retention below. `order_cancellations` holds an order id and a time. `schema_migrations` holds no personal data either; it's the ledger.
+**App tables:** `orders` holds the Shopify order id, the merchant-facing order number, and `customer_id`, the Shopify customer's numeric id (null for a guest) — no name, email, address, or phone. There is no retention job for it, and none is needed: `order_id` and `order_number` aren't personal data on their own, and `orders` is the idempotency gate's own record of which orders have already been seen, which the gate must keep indefinitely to keep working. `customer_id` is pseudonymous personal data: it is kept with its order so the reorder check can tell whether the same customer ordered again, and it is erased on request. A customer erasure request is a manual `DELETE FROM orders WHERE customer_id = '<id>'`, run as the superuser; the cascade removes that customer's rows in `order_cancellations` and `order_refunds`, and a waiting `reorder-reminder` for such an order then skips itself, because `Check order status` reports it as no longer recorded. That waiting execution still holds the customer's name, email, and order lines until it finishes, for up to `reorder_reminder_days` plus the 168-hour execution retention below. `order_cancellations` holds an order id and a time. `order_refunds` holds a refund id, an order id, an amount and a time. `orders.total_amount` is the order total, not personal data. `schema_migrations` holds no personal data either; it's the ledger.
 
 **n8n execution data:** `compose.yaml` keeps `EXECUTIONS_DATA_PRUNE=true` and `EXECUTIONS_DATA_MAX_AGE=168`, so n8n deletes executions after 168 hours. A manual execution, started from the editor, is saved by default with every node's input and output. Every workflow in `workflows/` sets `settings.saveManualExecutions: false`, with no per-workflow exception, and `tests/workflows.test.ts` asserts it for every file. A per-workflow list wouldn't hold: `intake-order`, `process-order`, `shopify-orders`, and `dev-harness` each carry an order's customer name, email, address, or the dev harness's own `X-Dev-Token` header, but `load-config` and `error-handler` aren't exempt either — both start from a passthrough Execute Workflow Trigger whose caller sends no input schema, so each receives its caller's whole item: `load-config`'s caller passes it the order and config it's about to use, and `error-handler`'s caller passes it the failed execution's own data.
 
@@ -179,8 +181,8 @@ These steps take a volume created before `db/migrations/` existed to the current
 | connecting to the n8n database is denied | `permission denied for database "n8n"` |
 | SET ROLE to the owner is denied | `permission denied to set role` |
 | no role attribute, membership, column grant, or TEMP/CREATE on app beyond the grant list | Checked as the superuser: `app_runtime` holds none of `SUPERUSER`, `CREATEDB`, `CREATEROLE`, `REPLICATION`, or `BYPASSRLS`; `pg_auth_members` lists it as a member of nothing; `has_any_column_privilege` finds no column privilege its table grant doesn't cover; and it has no `TEMP` or `CREATE` on `app` |
-| table privileges are exactly the grant list | `app_runtime`'s privileges on every table and sequence in `public` equal `RUNTIME_GRANTS` (`orders` and `order_cancellations`: `SELECT, INSERT` each): none missing, none extra |
-| every workflow Postgres statement runs | the four statements run as `app_runtime`, inside one transaction it rolls back |
+| table privileges are exactly the grant list | `app_runtime`'s privileges on every table and sequence in `public` equal `RUNTIME_GRANTS` (`orders`, `order_cancellations` and `order_refunds`: `SELECT, INSERT` each): none missing, none extra |
+| every workflow Postgres statement runs | the six statements run as `app_runtime`, inside one transaction it rolls back |
 | `schema_migrations` lists every file in `db/migrations` | every file is recorded |
 
 - **What counts as a denial.** Only the expected one passes. A statement that succeeds fails the check, and so does psql failing for any other reason, such as a missing role or a stopped container.

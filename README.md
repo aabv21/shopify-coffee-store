@@ -19,14 +19,15 @@ The order lifecycle, step by step, is the sequence diagram in [docs/architecture
 - **English and Spanish.** Every string the theme adds has a translation, and a merchant's own text in the theme editor overrides it.
 - **The Nubandina brand**, set in Horizon's own settings: a coffee palette held to WCAG AA and the Alegreya fonts.
 
-**Order backend** — n8n workflows behind Shopify's `orders/create` and `orders/cancelled` webhooks ([`docs/architecture.md`](docs/architecture.md)):
+**Order backend** — n8n workflows behind Shopify's `orders/create`, `orders/cancelled` and `refunds/create` webhooks ([`docs/architecture.md`](docs/architecture.md)):
 
 - Records **each order once** in Postgres before any side effect, so a repeated delivery does nothing.
 - Writes one **Google Sheets row** per order and emails the **owner** a summary.
 - Reads stock from Shopify and emails a **low-stock alert** for each tracked variant left under the threshold.
 - **Waits** in Postgres (60 minutes by default, surviving a restart), then emails the customer a **brewing guide** for each brew method in the order, in the customer's language, in a branded email with a "Shop again" button.
 - Records a **cancelled order** once, marks its Orders row `cancelled`, emails the owner, and sends no guide or reminder for it, even when the cancellation arrives during the wait.
-- Sends a **reorder reminder** (21 days after the order by default) only to a customer who agreed to marketing emails at checkout and has a Shopify customer id, and only if the order is still recorded and they haven't cancelled or ordered again by then. Its button opens a cart with the same bags, and its footer tells the customer to reply to stop.
+- Records each **refund** once, marks the order's Orders row `refunded` (the refunds add up to the order total) or `partially refunded`, fills its `refunded_amount`, and emails the owner. A cancelled order keeps `cancelled` and only gets the amount; a refund for an order the store never recorded is ignored, like a cancellation.
+- Sends a **reorder reminder** (21 days after the order by default) only to a customer who agreed to marketing emails at checkout and has a Shopify customer id, and only if the order is still recorded and they haven't cancelled, been refunded in full, or ordered again by then. Its button opens a cart with the same bags, and its footer tells the customer to reply to stop.
 - Emails the owner an **error alert** with the failed node and an execution link when any step fails.
 
 ![The coffee finder's recommendations on a laptop: two coffee cards with photos, notes, prices, and Add to cart buttons under the three answered questions](docs/screenshots/finder-results-1280.png)
@@ -112,7 +113,7 @@ Everything under "Verified offline" runs in CI or locally with no third-party ac
 | Shopify's theme check on the assembled theme | `pnpm run theme:check` | `failing: 0` across this repo's 5 added and 62 modified files; Horizon's own baseline is printed, not asserted |
 | Accessibility of both components | `pnpm run theme:preview` (add `-- --locale es`), `python3 -m http.server 8765 --directory .theme-build/preview`, then open <http://localhost:8765> in Chrome at 390 and 1280 px and run the [axe DevTools](https://www.deque.com/axe/devtools/) extension's full-page scan (axe-core 4.14.0) in each state | No violations in either component, or on the page, in any state at 390 and 1280 px; a focus ring at every interactive stop of the finder's keyboard path (the results heading takes focus without a ring) |
 | The published workflow chain executes | CI's `n8n` job | Boots n8n and Postgres, runs `pnpm run setup`, and calls `load-config` and `intake-order` through the dev harness; the `es-CO` fixture order comes back with locale `es` |
-| Least-privilege database role | `node scripts/check-db.ts` | Only `ok` lines: `app_runtime` holds `SELECT, INSERT` on `orders` and nothing else |
+| Least-privilege database role | `node scripts/check-db.ts` | Only `ok` lines: `app_runtime` holds `SELECT, INSERT` on `orders`, `order_cancellations` and `order_refunds` and nothing else |
 | The harness's response shapes | `node scripts/check-dev-response.ts` | Exits 0 |
 | Queue mode | `docker compose -f compose.yaml -f compose.queue.yaml up -d --wait --scale n8n-worker=2` | Redis, n8n, and two workers up healthy |
 | Supply chain and runtime | `pnpm test` (`tests/supply-chain.test.ts`, `tests/runtime.test.ts`) | pnpm's release-age gate, trust policy, and build-script approval are in effect; every Compose image is pinned by digest; n8n mounts the config, the guides, and the workflows read-only, and publishes only on `127.0.0.1` |
@@ -162,7 +163,8 @@ It runs Lighthouse's mobile defaults 5 times per theme, alternating, and prints 
 
   It lists exactly one `ORDERS_CREATE`, at `https://<NGROK_DOMAIN>/webhook/4b1d2c3e-5f60-4a7b-8c9d-0e1f2a3b4c5d/webhook`.
 - **Cancellation subscription.** The same query lists exactly one `ORDERS_CANCELLED`, at `https://<NGROK_DOMAIN>/webhook/7c2e9a14-3b5d-4f6e-8a1b-2c3d4e5f6a7b/webhook`, once `pnpm run setup -- --live` has published `shopify-cancellations`.
-- **Subscription cycle.** `curl -s "https://$SHOPIFY_STORE.myshopify.com/admin/api/2026-10/webhooks.json" -H "X-Shopify-Access-Token: $SHOPIFY_ACCESS_TOKEN"` before and after `pnpm run setup -- --live` (with `.env` loaded as above) shows one `orders/create` and one `orders/cancelled` subscription each time, with new `id`s after.
+- **Refund subscription.** The same query lists exactly one `REFUNDS_CREATE`, at `https://<NGROK_DOMAIN>/webhook/d4a8f1c2-6e3b-4b7a-9c5d-1e2f3a4b5c6d/webhook`, once `pnpm run setup -- --live` has published `shopify-refunds`.
+- **Subscription cycle.** `curl -s "https://$SHOPIFY_STORE.myshopify.com/admin/api/2026-10/webhooks.json" -H "X-Shopify-Access-Token: $SHOPIFY_ACCESS_TOKEN"` before and after `pnpm run setup -- --live` (with `.env` loaded as above) shows one `orders/create`, one `orders/cancelled` and one `refunds/create` subscription each time, with new `id`s after.
 - **Delivery log.** For each test order, the app's webhook deliveries in the Dev Dashboard show one `orders/create` with response 200, and n8n shows one "Shopify orders" execution.
 
 **Google**
@@ -195,13 +197,20 @@ It runs Lighthouse's mobile defaults 5 times per theme, alternating, and prints 
 - **Error alert in n8n.** The stock-read failure above sends its alert through `Collect alert input` and `Build error alert`, in English, and in Spanish once `team_locale` is `es`.
 - **Team locale.** With `team_locale: "es"`, the next order's summary reads "Nuevo pedido …" with amounts like `96.000 COP`, and a low-stock alert reads "Inventario bajo tras el pedido …".
 
-**Cancellations and the reorder reminder**, with `shopify-orders` and `shopify-cancellations` published by `--live`:
+**Cancellations, refunds and the reorder reminder**, with `shopify-orders`, `shopify-cancellations` and `shopify-refunds` published by `--live`. Add the `refunded_amount` column header after `status` in the Orders tab first ([`docs/shopify-setup.md`](docs/shopify-setup.md)):
 
 - **A cancellation.** `pnpm run send-test-order -- --fixture below-threshold --order-id <digits>`, then `pnpm run send-test-order -- --cancel --order-id <digits>`. One "Cancel order" execution runs, the Orders row's `status` reads `cancelled`, and the owner gets one email, `Order #T<digits> cancelled`.
 - **A repeated cancellation.** The same `--cancel` again starts a "Cancel order" execution that stops at "Is first cancellation?", with no second email.
 - **An unknown order.** `pnpm run send-test-order -- --cancel --order-id <unseen digits>` stops at the same gate: no row change, no email.
 - **A cancellation during the wait.** With `guide_delay_minutes: 2`, send a `two-methods` order and `--cancel` it within 2 minutes. No guide email goes out, and the "Process order" execution ends at "Still active?".
 - **A real cancellation.** Cancel a real storefront order in the Shopify admin. The result matches the first check, with the reason the admin chose.
+- **A partial refund.** Send an order (`--fixture below-threshold --order-id <digits>`), then `pnpm run send-test-order -- --refund --order-id <digits> --amount 24000`. One "Refund order" execution runs, the Orders row's `status` reads `partially refunded` and `refunded_amount` reads `24000`, and the owner gets one email, `Order #T<digits> partially refunded`.
+- **A full refund in two steps.** Send a second refund for the same order with a new `--refund-id <digits>` and the rest of the total (the `below-threshold` order totals 50,000 COP, so `--amount 26000`). The row reads `refunded` and `refunded_amount` reads `50000`; the email says `refunded`.
+- **A repeated refund.** The same `--refund --refund-id <digits>` again starts a "Refund order" execution that stops at "Is first refund?", with no second email and no change to the row.
+- **An unknown order.** `pnpm run send-test-order -- --refund --order-id <unseen digits>` stops at the same gate: no row change, no email.
+- **A refund on a cancelled order.** Cancel an order, then refund it: the row keeps `cancelled`, `refunded_amount` fills in, and the email says the row keeps `cancelled`.
+- **No reminder after a full refund.** With `reorder_reminder_days: 1`, send a `two-methods` order (it accepts marketing, and totals 96,000 COP) and refund it in full (`--refund --amount 96000`) within 24 hours. The "Reorder reminder" execution ends with no email. The same order refunded only in part still gets its reminder.
+- **A real refund.** Refund a real storefront order in the Shopify admin, in part and then in full. The Orders row and the emails match the checks above, and the amount is what the admin refunded. This also proves that Shopify's `refunds/create` payload carries the refund's `transactions` with `kind: refund` and an `amount`, which `normalize-refund` reads.
 - **The reminder.** With `reorder_reminder_days: 1`, place a real order with "Email me with news and offers" ticked, and one without. The first gets "Time to restock your coffee?" about 24 hours later, and its button opens a cart with the same bags; the second gets none. n8n shows the "Reorder reminder" executions waiting until then.
 
 **Tunnel and queue mode**
@@ -281,7 +290,9 @@ Deliberate simplifications, each with its ceiling and upgrade path:
 - **The threshold is in the shop currency.** With Shopify Markets converting prices, the bar would compare a converted cart with a COP threshold. Upgrade path: read `cart.currency` and convert the threshold with presentment prices.
 - **Taxes aren't configured.** The CSV sets `Charge tax` to `FALSE` for every variant. Upgrade path: set up Colombian VAT in Shopify and import with `Charge tax` on.
 - **The guide email isn't consent-gated; the reorder reminder is.** Every order with an email address gets the guide, which is part of the order. The reminder goes only to a customer whose order carries `buyer_accepts_marketing: true`.
-- **Refunds aren't tracked.** Only `orders/cancelled` marks a row. Upgrade path: subscribe to `refunds/create`.
+- **A refund's "full" is judged against the order total, in the shop currency.** `refunded` means the refunds recorded so far add up to the order's `total_price`; an order recorded before totals were kept never reads `refunded`, and neither does one sold in a presentment currency other than the shop's. Upgrade path: store Shopify's shop-money totals.
+- **A refund that arrives before its order is ignored.** Like a cancellation, it needs the order's row first. Upgrade path: park the refund and replay it when the order is recorded.
+- **Refunds change the sheet and the reminder, nothing else.** The reorder reminder already skips a fully refunded order, but a guide that is already waiting still goes out, and stock restocked by a refund is not re-read.
 - **The reminder's consent is the one given at checkout.** A customer who unsubscribes in Shopify afterwards still gets the reminder unless they reply to stop; its footer says so. Upgrade path: re-read `customer.emailMarketingConsent.marketingState` through the Admin GraphQL API after the wait, which needs the `read_customers` scope.
 - **A guest checkout gets no reminder.** Without a Shopify customer id there is no way to tell a guest has already reordered. Upgrade path: match guests by email, which would mean storing the email in `orders`.
 - **The reminder's bags come from the stock read at order time.** A bag deleted or sold out during the wait can still appear in the cart link. Upgrade path: repeat the stock read after the wait and drop unavailable lines.
