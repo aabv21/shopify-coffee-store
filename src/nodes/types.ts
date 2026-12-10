@@ -30,7 +30,36 @@ export interface ShopifyOrderPayload {
     variant_title?: string | null;
     sku?: string | null;
     quantity: number;
+    /** Line-item properties; the coffee finder adds the hidden `_source: coffee-finder`. */
+    properties?: { name: string; value: string }[] | null;
   }[];
+}
+
+/** The subset of Shopify's `refunds/create` webhook payload normalize-refund.ts reads. */
+export interface ShopifyRefundPayload {
+  id?: number | string | null | undefined;
+  admin_graphql_api_id?: string | undefined;
+  order_id?: number | string | null | undefined;
+  created_at?: string | undefined;
+  note?: string | null | undefined;
+  transactions?: {
+    kind?: string | undefined;
+    status?: string | undefined;
+    amount?: string | number | null | undefined;
+    currency?: string;
+    /** The amount in the shop's currency, when Shopify sends it; `amount` is in the transaction's own currency. */
+    amount_set?: { shop_money?: { amount?: string | number | null; currency_code?: string } };
+  }[] | undefined;
+}
+
+export interface NormalizedRefund {
+  refund_id: string;
+  order_id: string;
+  /** Money that moved back to the customer: refund transactions that did not fail. 0 when none did. */
+  amount: number;
+  currency: string;
+  created_at: string;
+  note: string;
 }
 
 export interface OrderLine {
@@ -40,6 +69,8 @@ export interface OrderLine {
   variant_title: string | null;
   sku: string | null;
   quantity: number;
+  /** True when the coffee finder's Add button put this line in the cart. */
+  from_finder: boolean;
 }
 
 export interface NormalizedOrder {
@@ -80,6 +111,8 @@ export interface OrderRow {
   total: number;
   free_shipping: 'yes' | 'no';
   status: 'placed';
+  /** `yes` when any line of the order came from the coffee finder. */
+  from_finder: 'yes' | 'no';
 }
 
 export interface VariantInfo {

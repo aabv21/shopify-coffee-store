@@ -14,19 +14,20 @@ The order lifecycle, step by step, is the sequence diagram in [docs/architecture
 
 **Storefront** — Shopify's Horizon theme plus this repo's overlay ([`theme/README.md`](theme/README.md)):
 
-- A **coffee finder** on the home page asks three questions (brew method, taste, party size) and recommends one or two coffees in the right bag size, with an "Add to cart" button on each.
+- A **coffee finder** on the home page asks three questions (brew method, taste, party size) and recommends one or two coffees in the right bag size, with an "Add to cart" button on each. The button tags the cart line with a hidden property, so the order's sheet row says whether any of its coffees came from the finder (`from_finder`).
 - A **free-shipping bar** in the cart shows how far the cart is from free shipping (120,000 COP), rendered on the server and updated live as the cart changes. When one bag would cover the gap, it suggests the cheapest one that's in stock, with an "Add" button.
 - **English and Spanish.** Every string the theme adds has a translation, and a merchant's own text in the theme editor overrides it.
 - **The Nubandina brand**, set in Horizon's own settings: a coffee palette held to WCAG AA and the Alegreya fonts.
 
-**Order backend** — n8n workflows behind Shopify's `orders/create` and `orders/cancelled` webhooks ([`docs/architecture.md`](docs/architecture.md)):
+**Order backend** — n8n workflows behind Shopify's `orders/create`, `orders/cancelled` and `refunds/create` webhooks ([`docs/architecture.md`](docs/architecture.md)):
 
 - Records **each order once** in Postgres before any side effect, so a repeated delivery does nothing.
 - Writes one **Google Sheets row** per order and emails the **owner** a summary.
-- Reads stock from Shopify and emails a **low-stock alert** for each tracked variant left under the threshold.
+- Reads stock from Shopify and emails a **low-stock alert** for each tracked variant this order took from the threshold to below it, so a bag that stays low does not repeat the alert on every later order.
 - **Waits** in Postgres (60 minutes by default, surviving a restart), then emails the customer a **brewing guide** for each brew method in the order, in the customer's language, in a branded email with a "Shop again" button.
 - Records a **cancelled order** once, marks its Orders row `cancelled`, emails the owner, and sends no guide or reminder for it, even when the cancellation arrives during the wait.
-- Sends a **reorder reminder** (21 days after the order by default) only to a customer who agreed to marketing emails at checkout and has a Shopify customer id, and only if the order is still recorded and they haven't cancelled or ordered again by then. Its button opens a cart with the same bags, and its footer tells the customer to reply to stop.
+- Records each **refund** once, marks the order's Orders row `refunded` (the refunds add up to the order total), `partially refunded`, or `refunded (order total unknown)` for an order recorded before totals were kept, fills its `refunded_amount`, and emails the owner. A cancelled order keeps `cancelled` and only gets the amount; a refund for an order the store never recorded is ignored, like a cancellation.
+- Sends a **reorder reminder** (21 days after the order by default) only to a customer who agreed to marketing emails at checkout and has a Shopify customer id, and only if the order is still recorded and they haven't cancelled, been refunded in full, or ordered again by then. Its button opens a cart with the same bags, and its footer tells the customer to reply to stop.
 - Emails the owner an **error alert** with the failed node and an execution link when any step fails.
 
 ![The coffee finder's recommendations on a laptop: two coffee cards with photos, notes, prices, and Add to cart buttons under the three answered questions](docs/screenshots/finder-results-1280.png)
@@ -86,7 +87,7 @@ Already running a local stack from before `db/migrations/` or `app_runtime` exis
 | A Google Cloud project | `.env`: `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | Enable the Google Sheets API and the Gmail API. Create an OAuth client of type *Web application* with the redirect URI `http://localhost:5678/rest/oauth2-credential/callback`. Publish the OAuth consent screen to **Production**: in Testing, Google expires refresh tokens after 7 days. |
 | The n8n owner account and Google sign-in | n8n itself | Create the owner account the first time you open <http://localhost:5678>. Then choose **Sign in with Google** on the "Google Sheets" and "Gmail" credentials; Gmail should ask only to send email. |
 | ngrok | `.env`: `NGROK_AUTHTOKEN`, `NGROK_DOMAIN`, and `WEBHOOK_URL=https://<NGROK_DOMAIN>/` | An ngrok account with a static domain |
-| The Orders sheet | `config/config.json`: `google.orders_sheet_id`, `google.orders_tab` | [`docs/shopify-setup.md`](docs/shopify-setup.md) §9 |
+| The Orders sheet (an upgraded one needs its `status` and `from_finder` headers before `pnpm run setup`) | `config/config.json`: `google.orders_sheet_id`, `google.orders_tab` | [`docs/shopify-setup.md`](docs/shopify-setup.md) §9 |
 | The rest of the config | `config/config.json`: `owner_email`, `low_stock_threshold`, `guide_delay_minutes` (2 or more), `default_locale`, `team_locale`, and optionally `reorder_reminder_days` (1 or more, 21 when absent) | `pnpm run check:config` validates the file |
 | The free-shipping threshold | The theme setting **Theme settings > Free shipping bar** | Equal to the free shipping rate's minimum, 120,000 COP ([`docs/shopify-setup.md`](docs/shopify-setup.md) §5) |
 
@@ -112,7 +113,7 @@ Everything under "Verified offline" runs in CI or locally with no third-party ac
 | Shopify's theme check on the assembled theme | `pnpm run theme:check` | `failing: 0` across this repo's 5 added and 62 modified files; Horizon's own baseline is printed, not asserted |
 | Accessibility of both components | `pnpm run theme:preview` (add `-- --locale es`), `python3 -m http.server 8765 --directory .theme-build/preview`, then open <http://localhost:8765> in Chrome at 390 and 1280 px and run the [axe DevTools](https://www.deque.com/axe/devtools/) extension's full-page scan (axe-core 4.14.0) in each state | No violations in either component, or on the page, in any state at 390 and 1280 px; a focus ring at every interactive stop of the finder's keyboard path (the results heading takes focus without a ring) |
 | The published workflow chain executes | CI's `n8n` job | Boots n8n and Postgres, runs `pnpm run setup`, and calls `load-config` and `intake-order` through the dev harness; the `es-CO` fixture order comes back with locale `es` |
-| Least-privilege database role | `node scripts/check-db.ts` | Only `ok` lines: `app_runtime` holds `SELECT, INSERT` on `orders` and nothing else |
+| Least-privilege database role | `node scripts/check-db.ts` | Only `ok` lines: `app_runtime` holds `SELECT, INSERT` on `orders`, `order_cancellations` and `order_refunds` and nothing else |
 | The harness's response shapes | `node scripts/check-dev-response.ts` | Exits 0 |
 | Queue mode | `docker compose -f compose.yaml -f compose.queue.yaml up -d --wait --scale n8n-worker=2` | Redis, n8n, and two workers up healthy |
 | Supply chain and runtime | `pnpm test` (`tests/supply-chain.test.ts`, `tests/runtime.test.ts`) | pnpm's release-age gate, trust policy, and build-script approval are in effect; every Compose image is pinned by digest; n8n mounts the config, the guides, and the workflows read-only, and publishes only on `127.0.0.1` |
@@ -125,12 +126,12 @@ Everything under "Verified offline" runs in CI or locally with no third-party ac
 
 Placed on the storefront with the Bogus Gateway, with `guide_delay_minutes: 2`:
 
-| # | Cart | Sheet: subtotal / shipping / total / free_shipping | Low-stock email | Guide sections |
+| # | Cart | Sheet: subtotal / shipping / total / free_shipping / from_finder | Low-stock email | Guide sections |
 |---|---|---|---|---|
-| 1 | Sierra Nevada 250 g × 1, shipping name `=1+1` | 38000 / 12000 / 50000 / no; `customer` shows `=1+1` as text | none | Espresso |
-| 2 | Huila 250 g + Huila 500 g | 120000 / 0 / 120000 / yes | none | French press |
-| 3 | Sierra Nevada 500 g × 2 | 136000 / 0 / 136000 / yes | Sierra Nevada (500 g): 4 left | Espresso |
-| 4 | Nariño 250 g + Sierra Nevada 250 g | 84000 / 12000 / 96000 / no | none | Pour-over and Espresso |
+| 1 | Sierra Nevada 250 g × 1, shipping name `=1+1` | 38000 / 12000 / 50000 / no / no; `customer` shows `=1+1` as text | none | Espresso |
+| 2 | Huila 250 g + Huila 500 g | 120000 / 0 / 120000 / yes / no | none | French press |
+| 3 | Sierra Nevada 500 g × 2 | 136000 / 0 / 136000 / yes / no | Sierra Nevada (500 g): 4 left | Espresso |
+| 4 | Nariño 250 g (added from the coffee finder, "Pour-over / Mild / Just me") + Sierra Nevada 250 g | 84000 / 12000 / 96000 / no / yes | none | Pour-over and Espresso |
 
 ### Theme performance
 
@@ -162,7 +163,8 @@ It runs Lighthouse's mobile defaults 5 times per theme, alternating, and prints 
 
   It lists exactly one `ORDERS_CREATE`, at `https://<NGROK_DOMAIN>/webhook/4b1d2c3e-5f60-4a7b-8c9d-0e1f2a3b4c5d/webhook`.
 - **Cancellation subscription.** The same query lists exactly one `ORDERS_CANCELLED`, at `https://<NGROK_DOMAIN>/webhook/7c2e9a14-3b5d-4f6e-8a1b-2c3d4e5f6a7b/webhook`, once `pnpm run setup -- --live` has published `shopify-cancellations`.
-- **Subscription cycle.** `curl -s "https://$SHOPIFY_STORE.myshopify.com/admin/api/2026-10/webhooks.json" -H "X-Shopify-Access-Token: $SHOPIFY_ACCESS_TOKEN"` before and after `pnpm run setup -- --live` (with `.env` loaded as above) shows one `orders/create` and one `orders/cancelled` subscription each time, with new `id`s after.
+- **Refund subscription.** The same query lists exactly one `REFUNDS_CREATE`, at `https://<NGROK_DOMAIN>/webhook/d4a8f1c2-6e3b-4b7a-9c5d-1e2f3a4b5c6d/webhook`, once `pnpm run setup -- --live` has published `shopify-refunds`.
+- **Subscription cycle.** `curl -s "https://$SHOPIFY_STORE.myshopify.com/admin/api/2026-10/webhooks.json" -H "X-Shopify-Access-Token: $SHOPIFY_ACCESS_TOKEN"` before and after `pnpm run setup -- --live` (with `.env` loaded as above) shows one `orders/create`, one `orders/cancelled` and one `refunds/create` subscription each time, with new `id`s after.
 - **Delivery log.** For each test order, the app's webhook deliveries in the Dev Dashboard show one `orders/create` with response 200, and n8n shows one "Shopify orders" execution.
 
 **Google**
@@ -176,11 +178,14 @@ It runs Lighthouse's mobile defaults 5 times per theme, alternating, and prints 
 - **A repeat.** The same order sent again produces another "Shopify orders" execution, but its "Intake order" stops at "Is new order?", and the `orders` row count doesn't change.
 - **Sheet row.** A signed test order (`--fixture free-shipping`) adds exactly one `Orders` row and sends one owner email. The row matches the first test in `tests/nodes/order-row.test.ts`, except `order_number` (`#T<digits>`).
 - **Re-sent after its row is deleted.** Delete the order's `orders` row (`docker compose exec -T postgres sh -c "psql -U \"\$APP_DB_USER\" -d app -c \"DELETE FROM orders WHERE order_id = '<digits>'\""`, so the container expands `$APP_DB_USER`, not the host), then send it again with the same `--order-id`. Its `Orders` row is updated, not duplicated. n8n refuses to retry a successful execution, so this re-sends the order instead.
+- **Finder attribution.** Add Sierra Nevada 250 g from a coffee finder result, check out, and let the order reach the sheet. In the cart, the line shows no `_source` line (underscore properties are hidden); in the sheet, the `from_finder` cell is `yes`. An order of the same bag added from its product page reads `no`. The `attributes` shape is the one Horizon declares in `assets/standard-actions.d.ts`. If `updateCart` rejects it (a `userErrors` answer or a thrown error), the add retries once without it: the bag lands and the cell reads `no`. If it accepts but drops it, the add shows its success text and the cell also reads `no`. Either way, record which; a rejection costs only the attribution, and a drop means Horizon's cart ignores line attributes, so the feature can't report `yes` there.
+- **Missing `from_finder` header.** Against a sheet whose header ends at `status`, place one test order. Expected: `Upsert order row` fails with `Column names were updated after the node's setup` and the `error-handler` email arrives. Add the `from_finder` header after `status`, retry that `process-order` execution from the n8n UI, and it succeeds with the cell filled. Record the outcome; the header is required before `pnpm run setup`.
 - **Formula-like names.** An order whose shipping name is `=1+1` shows the literal text `=1+1` in the `customer` cell.
 - **Expression-like names.** An order whose shipping name is `| json` or contains `<!--` shows the literal text in the `customer` cell and the owner email, with no n8n expression evaluated and no HTML comment swallowing the rest of the email.
 - **Guide escaping.** A real order whose first name is `<b>Ana</b> O'Neil & Co` gets a guide that greets "Hi <b>Ana</b> O'Neil & Co," as literal text, with no bold.
 - **Tampered signature.** `pnpm run send-test-order -- --tamper --order-id <digits>` gets HTTP 200, starts no execution, and creates no row.
 - **Payload fields.** In one real order's execution data, every field `normalize-order` reads is present (`admin_graphql_api_id`, `name`, `email`, `buyer_accepts_marketing`, `customer.id`, `shipping_address.name`/`city`, `line_items[].variant_id`/`variant_title`/`sku`, `total_shipping_price_set`, `shipping_lines`). If a field moved, update the fixture and the mapper.
+- **Low-stock crossing.** With Sierra Nevada 500 g at 6, a first order of 1 (5 left, exactly the threshold) sends no alert; a second order of 1 (4 left) sends one; a third (3 left) sends none.
 - **Low stock.** A real order of 2 × Sierra Nevada 500 g (stock 6) sends `Low stock after order <#>` with the line `Sierra Nevada (500 g), SKU NBC-SNV-500: 4 left (threshold 5)`. An order of Huila 250 g sends no alert.
 - **Unknown variants.** A signed fixture order, whose variants don't exist in the store, sends no alert and doesn't fail.
 - **Stock-read failure.** Setting `config.shopify.store` to a store subdomain that doesn't exist makes the stock read fail after its retries, and the error workflow emails the owner. After restoring the subdomain, the next order reads stock again. Retrying the failed run from the UI fails again, because a retry reuses the config the run started with.
@@ -195,13 +200,21 @@ It runs Lighthouse's mobile defaults 5 times per theme, alternating, and prints 
 - **Error alert in n8n.** The stock-read failure above sends its alert through `Collect alert input` and `Build error alert`, in English, and in Spanish once `team_locale` is `es`.
 - **Team locale.** With `team_locale: "es"`, the next order's summary reads "Nuevo pedido …" with amounts like `96.000 COP`, and a low-stock alert reads "Inventario bajo tras el pedido …".
 
-**Cancellations and the reorder reminder**, with `shopify-orders` and `shopify-cancellations` published by `--live`:
+**Cancellations, refunds and the reorder reminder**, with `shopify-orders`, `shopify-cancellations` and `shopify-refunds` published by `--live`. Add the `refunded_amount` column header after `from_finder` in the Orders tab first, or let the first refund append it ([`docs/shopify-setup.md`](docs/shopify-setup.md)):
 
 - **A cancellation.** `pnpm run send-test-order -- --fixture below-threshold --order-id <digits>`, then `pnpm run send-test-order -- --cancel --order-id <digits>`. One "Cancel order" execution runs, the Orders row's `status` reads `cancelled`, and the owner gets one email, `Order #T<digits> cancelled`.
 - **A repeated cancellation.** The same `--cancel` again starts a "Cancel order" execution that stops at "Is first cancellation?", with no second email.
 - **An unknown order.** `pnpm run send-test-order -- --cancel --order-id <unseen digits>` stops at the same gate: no row change, no email.
 - **A cancellation during the wait.** With `guide_delay_minutes: 2`, send a `two-methods` order and `--cancel` it within 2 minutes. No guide email goes out, and the "Process order" execution ends at "Still active?".
 - **A real cancellation.** Cancel a real storefront order in the Shopify admin. The result matches the first check, with the reason the admin chose.
+- **A partial refund.** Send an order (`--fixture below-threshold --order-id <digits>`), then `pnpm run send-test-order -- --refund --order-id <digits> --amount 24000`. One "Refund order" execution runs, the Orders row's `status` reads `partially refunded` and `refunded_amount` reads `24000`, and the owner gets one email, `Order #T<digits> partially refunded`.
+- **A full refund in two steps.** Send a second refund for the same order with a new `--refund-id <digits>` and the rest of the total (the `below-threshold` order totals 50,000 COP, so `--amount 26000`). The row reads `refunded` and `refunded_amount` reads `50000`; the email says `refunded`.
+- **A repeated refund.** The same `--refund --refund-id <digits>` again starts a "Refund order" execution that stops at "Is first refund?", with no second email and no change to the row.
+- **An unknown order.** `pnpm run send-test-order -- --refund --order-id <unseen digits>` stops at the same gate: no row change, no email.
+- **A missing header.** Delete the `refunded_amount` header, then send a refund: the run succeeds, `refunded_amount` reappears at the end of the header row, and the value lands under it.
+- **A refund on a cancelled order.** Cancel an order, then refund it: the row keeps `cancelled`, `refunded_amount` fills in, and the email says the row keeps `cancelled`.
+- **No reminder after a full refund.** With `reorder_reminder_days: 1`, send a `two-methods` order (it accepts marketing, and totals 96,000 COP) and refund it in full (`--refund --amount 96000`) within 24 hours. The "Reorder reminder" execution ends with no email. The same order refunded only in part still gets its reminder. With `guide_delay_minutes: 2`, a `two-methods` order refunded in full within 2 minutes gets no guide, and its "Process order" execution ends at "Still active?".
+- **A real refund.** Refund a real storefront order in the Shopify admin, in part and then in full. The Orders row and the emails match the checks above, and the amount is what the admin refunded. This also proves that Shopify's `refunds/create` payload carries the refund's `transactions` with `kind: refund` and an `amount`, which `normalize-refund` reads.
 - **The reminder.** With `reorder_reminder_days: 1`, place a real order with "Email me with news and offers" ticked, and one without. The first gets "Time to restock your coffee?" about 24 hours later, and its button opens a cart with the same bags; the second gets none. n8n shows the "Reorder reminder" executions waiting until then.
 
 **Tunnel and queue mode**
@@ -269,7 +282,8 @@ Deliberate simplifications, each with its ceiling and upgrade path:
 - **The `--client-credentials` token expires after 24 hours.** Re-run it daily, then `pnpm run setup -- --refresh nbcCredShopify01 --live`. Upgrade path: the authorization code grant's offline token.
 - **A lost `Record order` response can strand an order with no alert.** If the INSERT commits but its response never reaches n8n, the retry's `ON CONFLICT DO NOTHING` reports the same `{success: true}` a real duplicate would. See [Failure modes](docs/architecture.md#failure-modes-behavior-detection-and-recovery) for the recovery steps.
 - **"Read stock and brew methods" has no per-request timeout.** The GraphQL node exposes no `options.timeout`, so a hung response holds the run until n8n's own default ends it. Upgrade path: HTTP Request with `options.timeout` and an explicit `errors` check.
-- **Stock is read seconds after the order,** so the low-stock alert reflects stock at read time, including any order placed in between. Upgrade path: subscribe to `inventory_levels/update` and alert from the stock change itself.
+- **A bag added both from the finder and elsewhere is two cart lines.** Shopify keeps lines with different properties apart, so the same bag shows twice in the cart, in the sheet's `products` cell, and in the owner summary. Nothing merges them.
+- **Stock is read seconds after the order,** so the low-stock alert reflects stock at read time, including any order placed in between; the crossing test uses that stock plus this order's units, so two orders that read the same stock can both alert, or neither. A missed alert is not repeated: later orders find the variant already low, so none follows until stock is raised above the threshold. Upgrade path: subscribe to `inventory_levels/update` and alert from the stock change itself.
 - **One Google account tops out near 30 orders a minute.** Each order makes two Sheets reads and two writes against a 60-per-minute quota, and past it the order fails with an alert. See [scaling](docs/architecture.md#where-the-default-stack-stops-scaling). Upgrade path: a second Google project, or batching rows.
 - **A wait shorter than 65 seconds doesn't survive a restart.** `guide_delay_minutes` is validated at 2 or more for this reason; see [Platform behaviors](docs/architecture.md#platform-behaviors-this-design-depends-on). Upgrade path: none needed at this delay.
 - **Queue mode's Redis has no password.** `compose.queue.yaml` publishes no Redis port, but any container on the Compose network can reach it. Upgrade path: set `QUEUE_BULL_REDIS_PASSWORD`.
@@ -281,7 +295,10 @@ Deliberate simplifications, each with its ceiling and upgrade path:
 - **The threshold is in the shop currency.** With Shopify Markets converting prices, the bar would compare a converted cart with a COP threshold. Upgrade path: read `cart.currency` and convert the threshold with presentment prices.
 - **Taxes aren't configured.** The CSV sets `Charge tax` to `FALSE` for every variant. Upgrade path: set up Colombian VAT in Shopify and import with `Charge tax` on.
 - **The guide email isn't consent-gated; the reorder reminder is.** Every order with an email address gets the guide, which is part of the order. The reminder goes only to a customer whose order carries `buyer_accepts_marketing: true`.
-- **Refunds aren't tracked.** Only `orders/cancelled` marks a row. Upgrade path: subscribe to `refunds/create`.
+- **A refund's "full" is judged against the order total, in the shop currency.** `refunded` means the refunds recorded so far add up to the order's total; an order recorded before totals were kept reads `refunded (order total unknown)` and keeps its reminder. Intake stores the order's shop-money total and each refund uses its transactions' shop-money amount when Shopify sends one; a payload without them is compared as plain numbers, which is wrong for a store selling in a presentment currency. Upgrade path: read the shop-money amounts through the Admin API.
+- **A refund that arrives before its order is ignored.** Like a cancellation, it needs the order's row first. Upgrade path: park the refund and replay it when the order is recorded.
+- **Refunds change the sheet, the waiting guide and the reminder, nothing else.** A fully refunded order's waiting guide and reminder are dropped; stock restocked by a refund is not re-read. A refund is full by money, so one that returns every bag but keeps the shipping reads `partially refunded` and keeps its reminder.
+- **Two refunds of one order in flight can still race on the sheet.** Each run reads the refund sum just before its write, so the row ends on the latest total in almost every case; a Sheets write that lands out of order leaves the older total until the next refund. Postgres, which the reminder and the guide read, is always right.
 - **The reminder's consent is the one given at checkout.** A customer who unsubscribes in Shopify afterwards still gets the reminder unless they reply to stop; its footer says so. Upgrade path: re-read `customer.emailMarketingConsent.marketingState` through the Admin GraphQL API after the wait, which needs the `read_customers` scope.
 - **A guest checkout gets no reminder.** Without a Shopify customer id there is no way to tell a guest has already reordered. Upgrade path: match guests by email, which would mean storing the email in `orders`.
 - **The reminder's bags come from the stock read at order time.** A bag deleted or sold out during the wait can still appear in the cart link. Upgrade path: repeat the stock read after the wait and drop unavailable lines.

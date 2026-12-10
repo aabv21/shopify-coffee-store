@@ -153,6 +153,7 @@ describe('free-shipping bar suggestion', () => {
     const [payload] = actions.updateCart.mock.calls[0] as unknown as [{ lines: { merchandiseId: string; quantity: number }[] }];
     expect(payload.lines).toHaveLength(1);
     expect(payload.lines[0]?.quantity).toBe(1);
+    expect(payload.lines[0]).not.toHaveProperty('attributes');
     expect(actions.openCart).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(message()).toBe('You’ve got free shipping!'));
     expect(suggestion().hidden).toBe(true);

@@ -3,8 +3,11 @@
 import { favoritePicks, isPreferredSize, missingAnswers, parseProducts, readAnswers, recommend, type FinderProduct, type FinderVariant, type Question } from './recommend.ts';
 import { addToCart } from './cart-add.ts';
 import './shopify-actions.d.ts';
+import { FINDER_PROPERTY, FINDER_VALUE } from '../lib/finder-source.ts';
 
 const TAG_NAME = 'coffee-finder';
+// Read back by `normalize-order` to fill the order row's `from_finder` column.
+const FINDER_PROPERTIES = { [FINDER_PROPERTY]: FINDER_VALUE };
 
 type StatusState = 'success' | 'error';
 
@@ -191,6 +194,7 @@ class CoffeeFinder extends HTMLElement {
         cartAddUrl: this.dataset.cartAddUrl ?? '/cart/add',
         cartUrl: this.dataset.cartUrl ?? '/cart',
         openCart: true,
+        properties: FINDER_PROPERTIES,
       });
       if (result.ok) this.setStatus(status, 'success', this.successText(addedText, result.warnings));
       else this.setStatus(status, 'error', errorText);

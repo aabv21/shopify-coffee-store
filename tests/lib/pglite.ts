@@ -50,9 +50,33 @@ WHERE EXISTS (SELECT 1 FROM orders WHERE order_id = $1::text)
 ON CONFLICT (order_id) DO NOTHING RETURNING order_id;
 `;
 
-/** `process-order` and `reorder-reminder` › `Check order status`: cancelled, reordered by the same customer, and still recorded (an erased order is not). */
+/** `refund-order` › `Record refund`: records a refund once, only for a recorded order and only when money moved. */
+export const REFUND_SQL = `INSERT INTO order_refunds (refund_id, order_id, amount)
+SELECT $1::text, $2::text, $3::numeric
+WHERE EXISTS (SELECT 1 FROM orders WHERE order_id = $2::text) AND $3::numeric > 0
+ON CONFLICT (refund_id) DO NOTHING RETURNING refund_id;
+`;
+
+/** `refund-order` › `Read refund totals`: the order number, everything refunded so far, whether that covers the whole order, and whether the order is cancelled. */
+export const REFUND_TOTALS_SQL = `SELECT
+  o.order_number,
+  COALESCE(sum(r.amount), 0)::float8 AS refunded_total,
+  (o.total_amount > 0 AND COALESCE(sum(r.amount), 0) >= o.total_amount) AS fully_refunded,
+  EXISTS (SELECT 1 FROM order_cancellations c WHERE c.order_id = o.order_id) AS cancelled
+FROM orders o
+LEFT JOIN order_refunds r ON r.order_id = o.order_id
+WHERE o.order_id = $1
+GROUP BY o.order_id;
+`;
+
+/** `process-order` and `reorder-reminder` › `Check order status`: cancelled, refunded in full, reordered by the same customer, and still recorded (an erased order is not). */
 export const ORDER_STATUS_SQL = `SELECT
   EXISTS (SELECT 1 FROM order_cancellations WHERE order_id = $1) AS cancelled,
+  EXISTS (
+    SELECT 1 FROM orders o
+    WHERE o.order_id = $1 AND o.total_amount > 0
+      AND (SELECT COALESCE(sum(r.amount), 0) FROM order_refunds r WHERE r.order_id = o.order_id) >= o.total_amount
+  ) AS refunded,
   EXISTS (
     SELECT 1 FROM orders this_order
     JOIN orders later ON later.customer_id = this_order.customer_id AND later.received_at > this_order.received_at

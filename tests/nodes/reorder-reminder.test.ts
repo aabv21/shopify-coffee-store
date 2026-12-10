@@ -9,7 +9,7 @@ const variant = (id: number, product: string, size: string): VariantInfo => ({
   variant_gid: `gid://shopify/ProductVariant/${String(id)}`, product_title: product, variant_title: size, sku: null, tracked: true, available: 20, roast: 'light', brew_method: 'pour-over',
 });
 const VARIANTS = [variant(1001, 'Nariño', '250 g'), variant(3001, 'Sierra Nevada', '250 g')];
-const status = { cancelled: false, reordered: false, recorded: true };
+const status = { cancelled: false, refunded: false, reordered: false, recorded: true };
 const input = (patch: Partial<ReorderReminderInput> = {}): ReorderReminderInput => ({ order: normalize(fx('two-methods')), variants: VARIANTS, status, store: 'nubandina-demo', days: 21, ...patch });
 
 it('sends the reminder to a consenting customer', () => {
@@ -40,14 +40,20 @@ it('no reminder without marketing consent: false, null, or missing', () => {
 it('no reminder without an email address', () =>
   expect(run(input({ order: { ...normalize(fx('two-methods')), email: null } }))).toMatchObject({ send: false, reason: 'no_email' }));
 
-it('no reminder for a cancelled order', () => expect(run(input({ status: { cancelled: true, reordered: false, recorded: true } }))).toMatchObject({ send: false, reason: 'cancelled' }));
+it('no reminder for a cancelled order', () => expect(run(input({ status: { cancelled: true, refunded: false, reordered: false, recorded: true } }))).toMatchObject({ send: false, reason: 'cancelled' }));
 
-it('no reminder after a reorder', () => expect(run(input({ status: { cancelled: false, reordered: true, recorded: true } }))).toMatchObject({ send: false, reason: 'reordered' }));
+it('no reminder for a fully refunded order', () =>
+  expect(run(input({ status: { cancelled: false, refunded: true, reordered: false, recorded: true } }))).toMatchObject({ send: false, reason: 'refunded' }));
+
+it('a waiting execution from before refunds existed has no refunded flag and still sends', () =>
+  expect(run(input({ status: { cancelled: false, reordered: false, recorded: true } }))).toMatchObject({ send: true }));
+
+it('no reminder after a reorder', () => expect(run(input({ status: { cancelled: false, refunded: false, reordered: true, recorded: true } }))).toMatchObject({ send: false, reason: 'reordered' }));
 
 it('no reminder for an erased order: it is no longer recorded, so nothing else about it can be trusted', () => {
-  expect(run(input({ status: { cancelled: false, reordered: false, recorded: false } }))).toMatchObject({ send: false, reason: 'not_recorded', to: null });
+  expect(run(input({ status: { cancelled: false, refunded: false, reordered: false, recorded: false } }))).toMatchObject({ send: false, reason: 'not_recorded', to: null });
   // Not recorded wins over cancelled and reordered, which an erasure would have cleared anyway.
-  expect(run(input({ status: { cancelled: true, reordered: true, recorded: false } })).reason).toBe('not_recorded');
+  expect(run(input({ status: { cancelled: true, refunded: true, reordered: true, recorded: false } })).reason).toBe('not_recorded');
 });
 
 it('no reminder for a guest: without a customer id nothing could tell it the customer already reordered', () => {
@@ -61,11 +67,11 @@ it('no reminder for a guest: without a customer id nothing could tell it the cus
 
 it('checks consent before everything else, then the customer, the email, the record, cancellation and reorder in order', () => {
   const guestNoConsent = { ...normalize(fx('two-methods')), accepts_marketing: false, email: null };
-  expect(run(input({ order: guestNoConsent, status: { cancelled: true, reordered: true, recorded: true } })).reason).toBe('no_consent');
-  expect(run(input({ order: { ...normalize(fx('two-methods')), customer_id: null, email: null }, status: { cancelled: true, reordered: true, recorded: false } })).reason).toBe('no_customer');
-  expect(run(input({ order: { ...normalize(fx('two-methods')), email: null }, status: { cancelled: true, reordered: true, recorded: false } })).reason).toBe('no_email');
-  expect(run(input({ status: { cancelled: true, reordered: true, recorded: false } })).reason).toBe('not_recorded');
-  expect(run(input({ status: { cancelled: true, reordered: true, recorded: true } })).reason).toBe('cancelled');
+  expect(run(input({ order: guestNoConsent, status: { cancelled: true, refunded: true, reordered: true, recorded: true } })).reason).toBe('no_consent');
+  expect(run(input({ order: { ...normalize(fx('two-methods')), customer_id: null, email: null }, status: { cancelled: true, refunded: true, reordered: true, recorded: false } })).reason).toBe('no_customer');
+  expect(run(input({ order: { ...normalize(fx('two-methods')), email: null }, status: { cancelled: true, refunded: true, reordered: true, recorded: false } })).reason).toBe('no_email');
+  expect(run(input({ status: { cancelled: true, refunded: true, reordered: true, recorded: false } })).reason).toBe('not_recorded');
+  expect(run(input({ status: { cancelled: true, refunded: true, reordered: true, recorded: true } })).reason).toBe('cancelled');
 });
 
 it("no reminder when none of the order's bags was in the stock read at order time", () => {

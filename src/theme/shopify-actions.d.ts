@@ -10,7 +10,7 @@ declare global {
     Shopify?: {
       actions?: {
         updateCart: (
-          payload: { lines: { merchandiseId: string; quantity: number }[] },
+          payload: { lines: { merchandiseId: string; quantity: number; attributes?: { key: string; value: string }[] }[] },
           options?: { event?: { context?: 'standard-action' } },
         ) => Promise<UpdateCartResult>;
         openCart: () => Promise<void>;

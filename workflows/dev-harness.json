@@ -111,6 +111,30 @@
                 ]
               },
               "renameOutput": true
+            },
+            {
+              "outputKey": "refund-order",
+              "conditions": {
+                "options": {
+                  "version": 2,
+                  "leftValue": "",
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "40000000-0001-4000-8000-0000000a0104",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "leftValue": "={{ $json.body.target }}",
+                    "rightValue": "refund-order"
+                  }
+                ]
+              },
+              "renameOutput": true
             }
           ]
         },
@@ -208,7 +232,7 @@
       "typeVersion": 1.5,
       "position": [
         400,
-        500
+        700
       ],
       "parameters": {
         "respondWith": "json",
@@ -230,7 +254,7 @@
       "parameters": {
         "width": 1080,
         "height": 160,
-        "content": "## Dev harness\nToken-protected test RPC: POST /webhook/dev with { target, input } runs a fixed sub-workflow and responds with its result; an unknown target answers 404. Targets: load-config, intake-order and cancel-order, whose raw input is shaped like the Shopify Trigger's item. Localhost only, never tunneled; unpublish before production use."
+        "content": "## Dev harness\nToken-protected test RPC: POST /webhook/dev with { target, input } runs a fixed sub-workflow and responds with its result; an unknown target answers 404. Targets: load-config, intake-order, cancel-order and refund-order, whose raw input is shaped like the Shopify Trigger's item. Localhost only, never tunneled; unpublish before production use."
       }
     },
     {
@@ -269,6 +293,43 @@
         "jsonOutput": "={{ $json.body.input }}",
         "options": {}
       }
+    },
+    {
+      "id": "40000000-0000-4000-8000-000000000011",
+      "name": "Shape refund item",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        400,
+        560
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ $json.body.input }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "40000000-0000-4000-8000-000000000012",
+      "name": "Call refund-order",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        660,
+        560
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "nbcRefundOrder01"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
     }
   ],
   "connections": {
@@ -302,6 +363,13 @@
         [
           {
             "node": "Shape cancellation item",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Shape refund item",
             "type": "main",
             "index": 0
           }
@@ -364,6 +432,28 @@
         [
           {
             "node": "Call cancel-order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape refund item": {
+      "main": [
+        [
+          {
+            "node": "Call refund-order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call refund-order": {
+      "main": [
+        [
+          {
+            "node": "Respond with result",
             "type": "main",
             "index": 0
           }

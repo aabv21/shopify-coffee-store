@@ -77,6 +77,9 @@ test('every docker run image in a GitHub Actions workflow is pinned by digest', 
   for (const image of images) expect(image).toMatch(/^[\w./-]+:[\w.-]+@sha256:[a-f0-9]{64}$/);
 });
 
+// The first `docker` call on a CI runner can take over 5 s, Vitest's default timeout.
+const DOCKER_TIMEOUT_MS = 30_000;
+
 // Reads the merged, effective Compose config (not the raw YAML text) so `n8n-worker`'s own
 // settings, inherited from `n8n` through `extends` in compose.queue.yaml, are checked too, and
 // `--profile tunnel` so the profile-gated `ngrok` service is included.
@@ -92,7 +95,7 @@ test('every long-running service disables privilege escalation', async () => {
     expect(queue[name]?.security_opt, name).toContain('no-new-privileges:true');
   }
   expect(tunnel.ngrok?.security_opt).toContain('no-new-privileges:true');
-});
+}, DOCKER_TIMEOUT_MS);
 
 test('only n8n (and the worker that extends it) drops every Linux capability', async () => {
   const queue = await composeConfig(['-f', 'compose.yaml', '-f', 'compose.queue.yaml']);
@@ -103,4 +106,4 @@ test('only n8n (and the worker that extends it) drops every Linux capability', a
     expect(queue[name]?.cap_drop, name).toBeUndefined();
   }
   expect(tunnel.ngrok?.cap_drop).toBeUndefined();
-});
+}, DOCKER_TIMEOUT_MS);

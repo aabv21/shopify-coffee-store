@@ -102,13 +102,20 @@ The core order workflow (`process-order`) logs every order to a Google Sheet, no
 1. Create a new Google Sheet and rename its first tab to match `config.google.orders_tab` exactly (`Orders` in `config/config.example.json`).
 2. Give that tab a header row with these column names, in order:
 
-   `date | order_number | customer | city | products | units | subtotal | shipping | total | free_shipping | status`
+   `date | order_number | customer | city | products | units | subtotal | shipping | total | free_shipping | status | from_finder | refunded_amount`
 
 3. Copy the sheet's id (the long value between `/d/` and `/edit` in its URL) into `config.google.orders_sheet_id`.
 
-`process-order`'s "Upsert order row" node finds the tab by this name and matches column data to the header row automatically; a missing or renamed header column breaks the write instead of silently landing a value elsewhere. `status` reads `placed` for a new order, and `cancel-order` sets it to `cancelled`.
+`process-order`'s "Upsert order row" node finds the tab by this name and matches column data to the header row automatically; a missing or renamed header column breaks the write instead of silently landing a value elsewhere. `status` reads `placed` for a new order, `cancel-order` sets it to `cancelled`, and `refund-order` sets it to `refunded` or `partially refunded` and fills `refunded_amount` with the total refunded so far. `from_finder` reads `yes` when any coffee in the order was added with the storefront coffee finder, else `no`.
 
-**Upgrading an existing sheet:** add the `status` column header after `free_shipping`. Without it, `Upsert order row` fails with `Column names were updated after the node's setup`. Rows written before the upgrade keep a blank `status`.
+**Upgrading an existing sheet, before `pnpm run setup` imports this version:**
+
+1. Add the `status` column header after `free_shipping` (rows written before keep a blank `status`).
+2. Add the `from_finder` column header after `status` (earlier rows keep a blank cell).
+
+Both headers are required. The Sheets node compares the sheet's header with its configured columns before it writes anything, so a sheet missing either one makes `Upsert order row` fail with `Column names were updated after the node's setup`, and every order stops there until the header exists.
+
+**Upgrading for refunds:** add the `refunded_amount` column header after `from_finder`. `refund-order`'s update matches by `order_number` and writes `status` and `refunded_amount`, with `handlingExtraData` set to `insertInNewColumn`: adding the header first keeps the column order tidy, but a missing header is appended at the end of the header row on the first refund, with no error. `Upsert order row` never writes this column, so a missing header doesn't affect new orders. A refund for an order whose row isn't in the sheet is skipped silently, and the owner email still goes out.
 
 ## 10. Add Spanish
 
