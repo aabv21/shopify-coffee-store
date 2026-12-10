@@ -85,7 +85,15 @@ export function run(input: SelectLowStockInput): StockReport {
     if (node) variants.push(toVariantInfo(gid, node));
   }
 
-  const lowStock = variants.filter((v) => v.tracked && v.available < input.threshold).map(toLowStockItem);
+  // Shopify has already taken this order's units off `available`, so a variant crossed the threshold
+  // with this order only if it was at or above it before: `available + ordered >= threshold`.
+  const ordered = new Map<string, number>();
+  for (const line of input.order.lines) {
+    if (line.variant_gid !== null) ordered.set(line.variant_gid, (ordered.get(line.variant_gid) ?? 0) + line.quantity);
+  }
+  const crossed = (v: VariantInfo): boolean =>
+    v.tracked && v.available < input.threshold && v.available + (ordered.get(v.variant_gid) ?? 0) >= input.threshold;
+  const lowStock = variants.filter(crossed).map(toLowStockItem);
   const m = messagesFor(MESSAGES, input.team_locale);
 
   return {

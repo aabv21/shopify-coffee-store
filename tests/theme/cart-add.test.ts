@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { FINDER_PROPERTY, FINDER_VALUE } from '../../src/lib/finder-source.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { addToCart } from '../../src/theme/cart-add.ts';
 import type { UpdateCartResult } from '../../src/theme/shopify-actions.d.ts';
@@ -52,6 +53,63 @@ describe('addToCart through Shopify.actions', () => {
     const actions = stubActions(() => Promise.resolve({}));
     expect(await addToCart('2001', { ...OPTIONS, openCart: false })).toEqual({ ok: true, warnings: [] });
     expect(actions.openCart).not.toHaveBeenCalled();
+  });
+});
+
+describe('addToCart line properties', () => {
+  const PROPERTIES = { ...OPTIONS, properties: { [FINDER_PROPERTY]: FINDER_VALUE } };
+
+  it('sends them as line attributes through Shopify.actions', async () => {
+    const actions = stubActions(() => Promise.resolve({}));
+    await addToCart('2001', PROPERTIES);
+    expect(actions.updateCart).toHaveBeenCalledWith(
+      { lines: [{ merchandiseId: '2001', quantity: 1, attributes: [{ key: FINDER_PROPERTY, value: FINDER_VALUE }] }] },
+      { event: { context: 'standard-action' } },
+    );
+  });
+
+  it('retries once without them when the platform refuses the attributes, so the bag still lands', async () => {
+    const updateCart = vi.fn()
+      .mockResolvedValueOnce({ userErrors: [{ message: 'attributes' }] })
+      .mockResolvedValueOnce({});
+    window.Shopify = { actions: { updateCart, openCart: vi.fn(() => Promise.resolve()) } };
+    expect(await addToCart('2001', PROPERTIES)).toEqual({ ok: true, warnings: [] });
+    expect(updateCart).toHaveBeenCalledTimes(2);
+    expect(updateCart.mock.calls[1]?.[0]).toEqual({ lines: [{ merchandiseId: '2001', quantity: 1 }] });
+  });
+
+  it('retries once without them when the call throws, so the bag still lands', async () => {
+    const updateCart = vi.fn().mockRejectedValueOnce(new Error('bad input')).mockResolvedValueOnce({});
+    window.Shopify = { actions: { updateCart, openCart: vi.fn(() => Promise.resolve()) } };
+    expect(await addToCart('2001', PROPERTIES)).toEqual({ ok: true, warnings: [] });
+    expect(updateCart.mock.calls[1]?.[0]).toEqual({ lines: [{ merchandiseId: '2001', quantity: 1 }] });
+  });
+
+  it('propagates a throw from the retry without attributes', async () => {
+    const updateCart = vi.fn().mockRejectedValueOnce(new Error('first')).mockRejectedValueOnce(new Error('network'));
+    window.Shopify = { actions: { updateCart, openCart: vi.fn(() => Promise.resolve()) } };
+    await expect(addToCart('2001', PROPERTIES)).rejects.toThrow('network');
+  });
+
+  it('fails when the retry without attributes is refused too', async () => {
+    const updateCart = vi.fn(() => Promise.resolve({ userErrors: [{ message: 'sold out' }] }));
+    window.Shopify = { actions: { updateCart, openCart: vi.fn(() => Promise.resolve()) } };
+    expect(await addToCart('2001', PROPERTIES)).toEqual({ ok: false, warnings: [] });
+    expect(updateCart).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry when no properties were sent', async () => {
+    const actions = stubActions(() => Promise.resolve({ userErrors: [{ message: 'x' }] }));
+    await addToCart('2001', OPTIONS);
+    expect(actions.updateCart).toHaveBeenCalledOnce();
+  });
+
+  it('sends them as properties through the Cart AJAX fallback', async () => {
+    const fetchMock = vi.fn(() => Promise.resolve({ ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+    await addToCart('2001', PROPERTIES);
+    expect(fetchMock).toHaveBeenCalledWith('/cart/add.js', expect.objectContaining({ body: JSON.stringify({ items: [{ id: 2001, quantity: 1, properties: { [FINDER_PROPERTY]: FINDER_VALUE } }] }) }));
   });
 });
 

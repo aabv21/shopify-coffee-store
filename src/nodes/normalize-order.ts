@@ -1,3 +1,4 @@
+import { FINDER_PROPERTY, FINDER_VALUE } from '../lib/finder-source.ts';
 import { normalizeLocale } from '../lib/locale.ts';
 import type { NormalizedOrder, OrderLine, ShopifyOrderPayload } from './types.ts';
 
@@ -46,6 +47,7 @@ function normalizeLine(item: NonNullable<ShopifyOrderPayload['line_items']>[numb
     variant_title: title === '' || title === 'Default Title' ? null : title,
     sku: item.sku ?? null,
     quantity: item.quantity,
+    from_finder: Array.isArray(item.properties) && item.properties.some((p) => p.name === FINDER_PROPERTY && p.value === FINDER_VALUE),
   };
 }
 

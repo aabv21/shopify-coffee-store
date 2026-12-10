@@ -48,3 +48,31 @@ it('writes the alert in English for a blank, missing, or unknown team locale', (
 });
 it("ignores the customer's own locale", () =>
   expect(run({ order: { ...order('low-stock'), locale: 'es' }, response: stock('sierra-500-at-4'), threshold: 5, team_locale: 'en' }).subject).toBe('Low stock after order #T1003'));
+
+const qty = (o: ReturnType<typeof order>, quantity: number) => ({ ...o, lines: o.lines.map((l) => ({ ...l, quantity })) });
+const sierraAt = (available: number): unknown => {
+  const r = stock('sierra-500-at-4') as { data: { nodes: { inventoryQuantity: number }[] } };
+  return { data: { nodes: r.data.nodes.map((n) => ({ ...n, inventoryQuantity: available })) } };
+};
+it('alerts only on the order that crosses the threshold', () => {
+  expect(run({ order: qty(order('low-stock'), 2), response: sierraAt(4), threshold: 5 }).low_stock).toHaveLength(1);
+});
+it('stays quiet when the variant was already below the threshold before the order', () =>
+  expect(run({ order: qty(order('low-stock'), 1), response: sierraAt(3), threshold: 5 }).low_stock).toEqual([]));
+it('alerts when the order takes the variant from exactly the threshold to below it', () =>
+  expect(run({ order: qty(order('low-stock'), 1), response: sierraAt(4), threshold: 5 }).low_stock).toHaveLength(1));
+it('stays quiet when stock lands exactly on the threshold', () =>
+  expect(run({ order: qty(order('low-stock'), 1), response: sierraAt(5), threshold: 5 }).low_stock).toEqual([]));
+it('sums the quantities of a variant that appears on several lines', () => {
+  const o = order('low-stock');
+  const twoLines = { ...o, lines: [...o.lines, ...o.lines].map((l) => ({ ...l, quantity: 1 })) };
+  // Two bags in total: 3 left means 5 before the order, so this order crossed.
+  expect(run({ order: twoLines, response: sierraAt(3), threshold: 5 }).low_stock).toHaveLength(1);
+  // 2 left means 4 before the order, so the variant was already low.
+  expect(run({ order: twoLines, response: sierraAt(2), threshold: 5 }).low_stock).toEqual([]);
+});
+it('never alerts for an untracked variant, crossing or not', () => {
+  const r = stock('sierra-500-at-4') as { data: { nodes: { inventoryItem: { tracked: boolean } }[] } };
+  const untracked = { data: { nodes: r.data.nodes.map((n) => ({ ...n, inventoryItem: { ...n.inventoryItem, tracked: false } })) } };
+  expect(run({ order: qty(order('low-stock'), 1), response: untracked, threshold: 5 }).low_stock).toEqual([]);
+});
