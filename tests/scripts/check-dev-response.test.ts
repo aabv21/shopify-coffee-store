@@ -185,3 +185,12 @@ describe('the cancellation check', () => {
     expect(check?.isExpected({ order_id: '9999999999999' })).toBe(false);
   });
 });
+
+describe('the refund check', () => {
+  it('a refund for an unknown order stops at the gate', () => {
+    const check = checksFor({ fresh: true }).find((c) => c.target === 'refund-order');
+    expect(check?.input).toMatchObject({ admin_graphql_api_id: 'gid://shopify/Refund/9999999999998', order_id: 9999999999999 });
+    expect(check?.isExpected({ success: true })).toBe(true);
+    expect(check?.isExpected({ refund_id: '9999999999998' })).toBe(false);
+  });
+});

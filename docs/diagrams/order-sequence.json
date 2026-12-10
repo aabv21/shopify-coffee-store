@@ -246,7 +246,7 @@
       "from": "db",
       "to": "process",
       "y": 810,
-      "label": "cancelled: stop, no guide",
+      "label": "cancelled or refunded: stop",
       "variant": "return"
     },
     {

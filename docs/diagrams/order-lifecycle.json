@@ -248,7 +248,7 @@
         "A bad signature or a repeat stops silently, with no alert",
         "An intake failure needs the orders row deleted, then a retry of shopify-orders",
         "A process-order failure is its own run: retry that run, and keep the row",
-        "A cancellation stops the guide or the reminder if it comes first; later it only marks the row"
+        "A cancellation or a full refund stops the guide or the reminder if it comes first; later a cancellation only marks the row"
       ]
     }
   ]

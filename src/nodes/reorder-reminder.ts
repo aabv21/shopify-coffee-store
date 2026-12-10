@@ -6,7 +6,7 @@ export interface ReorderReminderInput {
   order: NormalizedOrder;
   variants: VariantInfo[];
   /** `recorded` is false once the order's row is gone, as after an erasure request. */
-  status: { cancelled: boolean; reordered: boolean; recorded: boolean };
+  status: { cancelled: boolean; reordered: boolean; recorded: boolean; refunded?: boolean };
   /** `config.shopify.store`: blank or an invalid subdomain means no cart link, so no reminder. */
   store: string;
   days: number;
@@ -14,7 +14,7 @@ export interface ReorderReminderInput {
   default_locale?: string;
 }
 
-export type ReminderReason = 'sent' | 'no_consent' | 'no_customer' | 'no_email' | 'not_recorded' | 'cancelled' | 'reordered' | 'no_known_variant';
+export type ReminderReason = 'sent' | 'no_consent' | 'no_customer' | 'no_email' | 'not_recorded' | 'cancelled' | 'refunded' | 'reordered' | 'no_known_variant';
 
 export interface ReorderReminder {
   send: boolean;
@@ -65,7 +65,7 @@ function skipped(reason: ReminderReason): ReorderReminder {
 /**
  * Decides, in one place, whether the reminder goes out and renders it. The reasons are checked in
  * order: consent as the order recorded it at checkout, a customer id (a guest can't be checked for
- * a reorder), an email address, the order still being recorded, a cancellation, a reorder, then a
+ * a reorder), an email address, the order still being recorded, a cancellation, a full refund, a reorder, then a
  * bag from the order-time stock read.
  */
 export function run(input: ReorderReminderInput): ReorderReminder {
@@ -78,6 +78,8 @@ export function run(input: ReorderReminderInput): ReorderReminder {
   if (order.email === null) return skipped('no_email');
   if (!status.recorded) return skipped('not_recorded');
   if (status.cancelled) return skipped('cancelled');
+  // `refunded` means refunded in full; a waiting execution from before refunds existed reads no such flag.
+  if (status.refunded === true) return skipped('refunded');
   if (status.reordered) return skipped('reordered');
 
   const locale = normalizeLocale(order.locale, normalizeLocale(input.default_locale, 'en'));
