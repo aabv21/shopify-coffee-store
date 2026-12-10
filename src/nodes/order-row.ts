@@ -25,5 +25,6 @@ export function run(input: { order: NormalizedOrder }): OrderRow {
     total: order.total,
     free_shipping: order.free_shipping ? 'yes' : 'no',
     status: 'placed',
+    from_finder: order.lines.some((line) => line.from_finder) ? 'yes' : 'no',
   };
 }

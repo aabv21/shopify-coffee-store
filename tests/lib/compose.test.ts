@@ -77,6 +77,7 @@ test('a spawn error rejects instead of throwing', async () => {
 
 test('without input, compose never spawns (uses execFile instead)', async () => {
   // Real docker isn't stubbed here; only that the stdin-only spawn path is never reached matters.
+  // The first `docker` call on a CI runner can take over 5 s, Vitest's default timeout.
   await compose(['ls']).catch(() => undefined);
   expect(mockSpawn).not.toHaveBeenCalled();
-});
+}, 30_000);

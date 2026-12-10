@@ -2,12 +2,27 @@
 
 // src/theme/cart-add.ts
 async function addToCart(variantId, o) {
+  const properties = o.properties ?? {};
+  const entries = Object.entries(properties);
   const actions = window.Shopify?.actions;
   if (actions) {
-    const result = await actions.updateCart(
-      { lines: [{ merchandiseId: variantId, quantity: 1 }] },
-      { event: { context: "standard-action" } }
-    );
+    const line = {
+      merchandiseId: variantId,
+      quantity: 1,
+      ...entries.length > 0 && { attributes: entries.map(([key, value]) => ({ key, value })) }
+    };
+    const send = (l) => actions.updateCart({ lines: [l] }, { event: { context: "standard-action" } });
+    const bare = { merchandiseId: variantId, quantity: 1 };
+    let result;
+    try {
+      result = await send(line);
+    } catch (err) {
+      if (!("attributes" in line)) throw err;
+      result = { userErrors: [{ message: "attributes refused" }] };
+    }
+    if (result.userErrors && result.userErrors.length > 0 && "attributes" in line) {
+      result = await send(bare);
+    }
     if (result.userErrors && result.userErrors.length > 0) return { ok: false, warnings: [] };
     if (o.openCart) {
       try {
@@ -21,7 +36,7 @@ async function addToCart(variantId, o) {
   const response = await fetch(`${o.cartAddUrl}.js`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ items: [{ id: Number(variantId), quantity: 1 }] })
+    body: JSON.stringify({ items: [{ id: Number(variantId), quantity: 1, ...entries.length > 0 && { properties } }] })
   });
   if (!response.ok) return { ok: false, warnings: [] };
   if (o.openCart) window.location.assign(o.cartUrl);

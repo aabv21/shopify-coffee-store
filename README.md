@@ -14,7 +14,7 @@ The order lifecycle, step by step, is the sequence diagram in [docs/architecture
 
 **Storefront** — Shopify's Horizon theme plus this repo's overlay ([`theme/README.md`](theme/README.md)):
 
-- A **coffee finder** on the home page asks three questions (brew method, taste, party size) and recommends one or two coffees in the right bag size, with an "Add to cart" button on each.
+- A **coffee finder** on the home page asks three questions (brew method, taste, party size) and recommends one or two coffees in the right bag size, with an "Add to cart" button on each. The button tags the cart line with a hidden property, so the order's sheet row says whether any of its coffees came from the finder (`from_finder`).
 - A **free-shipping bar** in the cart shows how far the cart is from free shipping (120,000 COP), rendered on the server and updated live as the cart changes. When one bag would cover the gap, it suggests the cheapest one that's in stock, with an "Add" button.
 - **English and Spanish.** Every string the theme adds has a translation, and a merchant's own text in the theme editor overrides it.
 - **The Nubandina brand**, set in Horizon's own settings: a coffee palette held to WCAG AA and the Alegreya fonts.
@@ -23,7 +23,7 @@ The order lifecycle, step by step, is the sequence diagram in [docs/architecture
 
 - Records **each order once** in Postgres before any side effect, so a repeated delivery does nothing.
 - Writes one **Google Sheets row** per order and emails the **owner** a summary.
-- Reads stock from Shopify and emails a **low-stock alert** for each tracked variant left under the threshold.
+- Reads stock from Shopify and emails a **low-stock alert** for each tracked variant this order took from the threshold to below it, so a bag that stays low does not repeat the alert on every later order.
 - **Waits** in Postgres (60 minutes by default, surviving a restart), then emails the customer a **brewing guide** for each brew method in the order, in the customer's language, in a branded email with a "Shop again" button.
 - Records a **cancelled order** once, marks its Orders row `cancelled`, emails the owner, and sends no guide or reminder for it, even when the cancellation arrives during the wait.
 - Sends a **reorder reminder** (21 days after the order by default) only to a customer who agreed to marketing emails at checkout and has a Shopify customer id, and only if the order is still recorded and they haven't cancelled or ordered again by then. Its button opens a cart with the same bags, and its footer tells the customer to reply to stop.
@@ -86,7 +86,7 @@ Already running a local stack from before `db/migrations/` or `app_runtime` exis
 | A Google Cloud project | `.env`: `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | Enable the Google Sheets API and the Gmail API. Create an OAuth client of type *Web application* with the redirect URI `http://localhost:5678/rest/oauth2-credential/callback`. Publish the OAuth consent screen to **Production**: in Testing, Google expires refresh tokens after 7 days. |
 | The n8n owner account and Google sign-in | n8n itself | Create the owner account the first time you open <http://localhost:5678>. Then choose **Sign in with Google** on the "Google Sheets" and "Gmail" credentials; Gmail should ask only to send email. |
 | ngrok | `.env`: `NGROK_AUTHTOKEN`, `NGROK_DOMAIN`, and `WEBHOOK_URL=https://<NGROK_DOMAIN>/` | An ngrok account with a static domain |
-| The Orders sheet | `config/config.json`: `google.orders_sheet_id`, `google.orders_tab` | [`docs/shopify-setup.md`](docs/shopify-setup.md) §9 |
+| The Orders sheet (an upgraded one needs its `status` and `from_finder` headers before `pnpm run setup`) | `config/config.json`: `google.orders_sheet_id`, `google.orders_tab` | [`docs/shopify-setup.md`](docs/shopify-setup.md) §9 |
 | The rest of the config | `config/config.json`: `owner_email`, `low_stock_threshold`, `guide_delay_minutes` (2 or more), `default_locale`, `team_locale`, and optionally `reorder_reminder_days` (1 or more, 21 when absent) | `pnpm run check:config` validates the file |
 | The free-shipping threshold | The theme setting **Theme settings > Free shipping bar** | Equal to the free shipping rate's minimum, 120,000 COP ([`docs/shopify-setup.md`](docs/shopify-setup.md) §5) |
 
@@ -125,12 +125,12 @@ Everything under "Verified offline" runs in CI or locally with no third-party ac
 
 Placed on the storefront with the Bogus Gateway, with `guide_delay_minutes: 2`:
 
-| # | Cart | Sheet: subtotal / shipping / total / free_shipping | Low-stock email | Guide sections |
+| # | Cart | Sheet: subtotal / shipping / total / free_shipping / from_finder | Low-stock email | Guide sections |
 |---|---|---|---|---|
-| 1 | Sierra Nevada 250 g × 1, shipping name `=1+1` | 38000 / 12000 / 50000 / no; `customer` shows `=1+1` as text | none | Espresso |
-| 2 | Huila 250 g + Huila 500 g | 120000 / 0 / 120000 / yes | none | French press |
-| 3 | Sierra Nevada 500 g × 2 | 136000 / 0 / 136000 / yes | Sierra Nevada (500 g): 4 left | Espresso |
-| 4 | Nariño 250 g + Sierra Nevada 250 g | 84000 / 12000 / 96000 / no | none | Pour-over and Espresso |
+| 1 | Sierra Nevada 250 g × 1, shipping name `=1+1` | 38000 / 12000 / 50000 / no / no; `customer` shows `=1+1` as text | none | Espresso |
+| 2 | Huila 250 g + Huila 500 g | 120000 / 0 / 120000 / yes / no | none | French press |
+| 3 | Sierra Nevada 500 g × 2 | 136000 / 0 / 136000 / yes / no | Sierra Nevada (500 g): 4 left | Espresso |
+| 4 | Nariño 250 g (added from the coffee finder, "Pour-over / Mild / Just me") + Sierra Nevada 250 g | 84000 / 12000 / 96000 / no / yes | none | Pour-over and Espresso |
 
 ### Theme performance
 
@@ -176,11 +176,14 @@ It runs Lighthouse's mobile defaults 5 times per theme, alternating, and prints 
 - **A repeat.** The same order sent again produces another "Shopify orders" execution, but its "Intake order" stops at "Is new order?", and the `orders` row count doesn't change.
 - **Sheet row.** A signed test order (`--fixture free-shipping`) adds exactly one `Orders` row and sends one owner email. The row matches the first test in `tests/nodes/order-row.test.ts`, except `order_number` (`#T<digits>`).
 - **Re-sent after its row is deleted.** Delete the order's `orders` row (`docker compose exec -T postgres sh -c "psql -U \"\$APP_DB_USER\" -d app -c \"DELETE FROM orders WHERE order_id = '<digits>'\""`, so the container expands `$APP_DB_USER`, not the host), then send it again with the same `--order-id`. Its `Orders` row is updated, not duplicated. n8n refuses to retry a successful execution, so this re-sends the order instead.
+- **Finder attribution.** Add Sierra Nevada 250 g from a coffee finder result, check out, and let the order reach the sheet. In the cart, the line shows no `_source` line (underscore properties are hidden); in the sheet, the `from_finder` cell is `yes`. An order of the same bag added from its product page reads `no`. The `attributes` shape is the one Horizon declares in `assets/standard-actions.d.ts`. If `updateCart` rejects it (a `userErrors` answer or a thrown error), the add retries once without it: the bag lands and the cell reads `no`. If it accepts but drops it, the add shows its success text and the cell also reads `no`. Either way, record which; a rejection costs only the attribution, and a drop means Horizon's cart ignores line attributes, so the feature can't report `yes` there.
+- **Missing `from_finder` header.** Against a sheet whose header ends at `status`, place one test order. Expected: `Upsert order row` fails with `Column names were updated after the node's setup` and the `error-handler` email arrives. Add the `from_finder` header after `status`, retry that `process-order` execution from the n8n UI, and it succeeds with the cell filled. Record the outcome; the header is required before `pnpm run setup`.
 - **Formula-like names.** An order whose shipping name is `=1+1` shows the literal text `=1+1` in the `customer` cell.
 - **Expression-like names.** An order whose shipping name is `| json` or contains `<!--` shows the literal text in the `customer` cell and the owner email, with no n8n expression evaluated and no HTML comment swallowing the rest of the email.
 - **Guide escaping.** A real order whose first name is `<b>Ana</b> O'Neil & Co` gets a guide that greets "Hi <b>Ana</b> O'Neil & Co," as literal text, with no bold.
 - **Tampered signature.** `pnpm run send-test-order -- --tamper --order-id <digits>` gets HTTP 200, starts no execution, and creates no row.
 - **Payload fields.** In one real order's execution data, every field `normalize-order` reads is present (`admin_graphql_api_id`, `name`, `email`, `buyer_accepts_marketing`, `customer.id`, `shipping_address.name`/`city`, `line_items[].variant_id`/`variant_title`/`sku`, `total_shipping_price_set`, `shipping_lines`). If a field moved, update the fixture and the mapper.
+- **Low-stock crossing.** With Sierra Nevada 500 g at 6, a first order of 1 (5 left, exactly the threshold) sends no alert; a second order of 1 (4 left) sends one; a third (3 left) sends none.
 - **Low stock.** A real order of 2 × Sierra Nevada 500 g (stock 6) sends `Low stock after order <#>` with the line `Sierra Nevada (500 g), SKU NBC-SNV-500: 4 left (threshold 5)`. An order of Huila 250 g sends no alert.
 - **Unknown variants.** A signed fixture order, whose variants don't exist in the store, sends no alert and doesn't fail.
 - **Stock-read failure.** Setting `config.shopify.store` to a store subdomain that doesn't exist makes the stock read fail after its retries, and the error workflow emails the owner. After restoring the subdomain, the next order reads stock again. Retrying the failed run from the UI fails again, because a retry reuses the config the run started with.
@@ -269,7 +272,8 @@ Deliberate simplifications, each with its ceiling and upgrade path:
 - **The `--client-credentials` token expires after 24 hours.** Re-run it daily, then `pnpm run setup -- --refresh nbcCredShopify01 --live`. Upgrade path: the authorization code grant's offline token.
 - **A lost `Record order` response can strand an order with no alert.** If the INSERT commits but its response never reaches n8n, the retry's `ON CONFLICT DO NOTHING` reports the same `{success: true}` a real duplicate would. See [Failure modes](docs/architecture.md#failure-modes-behavior-detection-and-recovery) for the recovery steps.
 - **"Read stock and brew methods" has no per-request timeout.** The GraphQL node exposes no `options.timeout`, so a hung response holds the run until n8n's own default ends it. Upgrade path: HTTP Request with `options.timeout` and an explicit `errors` check.
-- **Stock is read seconds after the order,** so the low-stock alert reflects stock at read time, including any order placed in between. Upgrade path: subscribe to `inventory_levels/update` and alert from the stock change itself.
+- **A bag added both from the finder and elsewhere is two cart lines.** Shopify keeps lines with different properties apart, so the same bag shows twice in the cart, in the sheet's `products` cell, and in the owner summary. Nothing merges them.
+- **Stock is read seconds after the order,** so the low-stock alert reflects stock at read time, including any order placed in between; the crossing test uses that stock plus this order's units, so two orders that read the same stock can both alert, or neither. A missed alert is not repeated: later orders find the variant already low, so none follows until stock is raised above the threshold. Upgrade path: subscribe to `inventory_levels/update` and alert from the stock change itself.
 - **One Google account tops out near 30 orders a minute.** Each order makes two Sheets reads and two writes against a 60-per-minute quota, and past it the order fails with an alert. See [scaling](docs/architecture.md#where-the-default-stack-stops-scaling). Upgrade path: a second Google project, or batching rows.
 - **A wait shorter than 65 seconds doesn't survive a restart.** `guide_delay_minutes` is validated at 2 or more for this reason; see [Platform behaviors](docs/architecture.md#platform-behaviors-this-design-depends-on). Upgrade path: none needed at this delay.
 - **Queue mode's Redis has no password.** `compose.queue.yaml` publishes no Redis port, but any container on the Compose network can reach it. Upgrade path: set `QUEUE_BULL_REDIS_PASSWORD`.

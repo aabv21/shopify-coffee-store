@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { FINDER_PROPERTY, FINDER_VALUE } from '../../src/lib/finder-source.ts';
 import { run } from '../../src/nodes/normalize-order.ts';
 import { fx } from '../lib/orders.ts';
 
@@ -7,8 +8,8 @@ it('normalizes an order with two coffees', () => expect(run(fx('two-methods'))).
   email: 'pedro.diaz@example.com', first_name: 'Pedro', customer_name: 'Pedro Diaz', city: 'Barranquilla',
   locale: 'en', customer_id: '8000000002', accepts_marketing: true, currency: 'COP', subtotal: 84000, shipping: 12000, total: 96000, free_shipping: false,
   lines: [
-    { variant_id: '1001', variant_gid: 'gid://shopify/ProductVariant/1001', product_title: 'Nariño', variant_title: '250 g', sku: 'NBC-NAR-250', quantity: 1 },
-    { variant_id: '3001', variant_gid: 'gid://shopify/ProductVariant/3001', product_title: 'Sierra Nevada', variant_title: '250 g', sku: 'NBC-SNV-250', quantity: 1 },
+    { variant_id: '1001', variant_gid: 'gid://shopify/ProductVariant/1001', product_title: 'Nariño', variant_title: '250 g', sku: 'NBC-NAR-250', quantity: 1, from_finder: false },
+    { variant_id: '3001', variant_gid: 'gid://shopify/ProductVariant/3001', product_title: 'Sierra Nevada', variant_title: '250 g', sku: 'NBC-SNV-250', quantity: 1, from_finder: false },
   ],
   variant_gids: ['gid://shopify/ProductVariant/1001', 'gid://shopify/ProductVariant/3001'],
 }));
@@ -25,7 +26,7 @@ it('marks free shipping only when a shipping line costs nothing', () =>
 it('handles a guest order with no email, no addresses, and a custom item', () => {
   const o = run(fx('guest-no-email'));
   expect([o.email, o.first_name, o.customer_name, o.city]).toEqual([null, null, '', '']);
-  expect(o.lines[0]).toEqual({ variant_id: null, variant_gid: null, product_title: 'Gift wrap', variant_title: null, sku: null, quantity: 1 });
+  expect(o.lines[0]).toEqual({ variant_id: null, variant_gid: null, product_title: 'Gift wrap', variant_title: null, sku: null, quantity: 1, from_finder: false });
   expect(o.variant_gids).toEqual(['gid://shopify/ProductVariant/2001']);
 });
 it('takes the id from admin_graphql_api_id so large ids keep their digits', () =>
@@ -106,4 +107,26 @@ it('counts only an explicit true as marketing consent', () => {
   for (const value of [false, null, undefined, 'true', 1]) {
     expect(run({ ...fx('two-methods'), buyer_accepts_marketing: value as boolean | null }).accepts_marketing).toBe(false);
   }
+});
+
+const finderProperty = { name: FINDER_PROPERTY, value: FINDER_VALUE };
+const withProperties = (properties?: { name: string; value: string }[] | null) => {
+  const o = fx('two-methods');
+  const [first, ...rest] = o.line_items ?? [];
+  return run({ ...o, line_items: [{ ...(first as NonNullable<typeof first>), ...(properties === undefined ? {} : { properties }) }, ...rest] });
+};
+it('marks a line added from the coffee finder, read from its hidden _source property', () => {
+  expect(withProperties([finderProperty]).lines.map((l) => l.from_finder)).toEqual([true, false]);
+  expect(withProperties([{ name: 'Gift note', value: 'hi' }, finderProperty]).lines[0]?.from_finder).toBe(true);
+});
+it('does not mark a line whose property is missing, empty, or carries another value', () => {
+  for (const properties of [undefined, null, [], [{ name: FINDER_PROPERTY, value: 'other' }], [{ name: 'source', value: FINDER_VALUE }]]) {
+    expect(withProperties(properties).lines[0]?.from_finder).toBe(false);
+  }
+});
+it('treats a non-array properties field as no finder line instead of throwing', () => {
+  const o = fx('two-methods');
+  const [first, ...rest] = o.line_items ?? [];
+  const bad = { ...(first as NonNullable<typeof first>), properties: 'oops' } as unknown as NonNullable<typeof first>;
+  expect(run({ ...o, line_items: [bad, ...rest] }).lines[0]?.from_finder).toBe(false);
 });
