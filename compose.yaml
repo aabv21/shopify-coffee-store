@@ -68,7 +68,7 @@ services:
 
   ngrok:
     profiles: [tunnel]
-    image: ngrok/ngrok:3.39.13-alpine@sha256:a51a7637a70be573615b01852af0419c4ab9dc857601b3d61ea2a082be3ec0d3
+    image: ngrok/ngrok:3.39.14-alpine@sha256:32778e2ef3e47d07dbc649c47aff1bac9601f6208feeb6aefaf8824f1c502ee0
     security_opt:
       - no-new-privileges:true
     # Captured requests (ngrok's own inspection UI/API) hold order PII and signed headers outside
